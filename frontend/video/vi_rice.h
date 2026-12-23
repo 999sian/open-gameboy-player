@@ -103,6 +103,15 @@ void VIRiceUpdate(void);
 float VIRiceRetraceRate(uint32_t fmt, uint32_t flags, uint32_t xfbMode);
 uint32_t VIRiceGetNextField(void);
 
+/* Field length changes, for the display lock (vi_lock.h). SetTrimming allows
+ * them (moving the picture up a line to make room) and returns whether the
+ * mode can: only the modes this file sets up. SetTrim, called just before
+ * VIRiceRetrace, makes the field then beginning that many lines (-1 to 1)
+ * longer than the mode's. LineTicks is a line's length, 0 if it can't. */
+bool VIRiceSetTrimming(bool on);
+void VIRiceSetTrim(int lines);
+uint32_t VIRiceLineTicks(uint32_t ticks_per_second);
+
 /* Call from the VI post-retrace callback, which runs right after libogc2 has
  * flushed its registers and refreshed the SI poll position. */
 void VIRiceRetrace(void);

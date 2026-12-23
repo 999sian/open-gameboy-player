@@ -13,6 +13,7 @@
 
 #include <stdbool.h>
 #include <stdint.h>
+#include <gbp/gbp_rumble.h>
 
 /* Probes and, if found, starts the Game Boy Player. */
 bool SessionStart(void);
@@ -34,6 +35,8 @@ void SessionReset(void);
 void SessionPowerSwitch(bool held);
 void SessionTogglePower(void);
 bool SessionPowered(void);
+/* What the game wants the controller's motor to do. */
+gbp_motor_t SessionMotor(void);
 /* "Game Boy Advance Game Pak, power on, 59.73 fps" etc. */
 void SessionDescribe(char *out, unsigned size);
 /* Driver counters, for checking a real Game Boy Player: frame and audio

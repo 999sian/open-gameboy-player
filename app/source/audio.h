@@ -15,17 +15,15 @@
 #include <stdint.h>
 
 void AudioInit(void);
-unsigned AudioUnderruns(void);
-/* Interrupts with no DSP mail ready, since audio initialisation. */
-unsigned AudioEmptyIRQs(void);
+/* For the status line: gaps, buffered ms, DSP load, empty DSP interrupts. */
+void AudioStatus(char *out, unsigned size);
 /* From the GBP service thread: interleaved stereo frames. */
 void AudioPush(const int16_t *lr, unsigned frames);
 /* Main loop, once per frame: input_hz is the measured GBP PCM rate. */
 void AudioFlush(double input_hz);
 void AudioStop(void);
 
-/* Low latency uses a 12 ms minimum batch and caps the capture backlog
- * at about 48 ms. Start and restart wait for two batches. */
+/* How much sound to hold ready: 16 ms, or 32 ms. */
 void AudioSetLowLatency(bool on);
 
 #endif /* OGBP_AUDIO_H */

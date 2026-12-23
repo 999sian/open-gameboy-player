@@ -72,6 +72,25 @@ static uint16_t n64_keys(uint16_t b)
 	return k;
 }
 
+/* The pad used last: the one to shake. */
+static int active_pad;
+
+void KeysRumble(gbp_motor_t motor)
+{
+	static int pad;
+	static gbp_motor_t was = GBP_MOTOR_STOP;
+	if (pad != active_pad && was != GBP_MOTOR_STOP) {
+		PAD_ControlMotor(pad, PAD_MOTOR_STOP);
+		was = GBP_MOTOR_STOP;
+	}
+	pad = active_pad;
+	if (motor == was)
+		return;
+	was = motor;
+	PAD_ControlMotor(pad, motor == GBP_MOTOR_RUMBLE ? PAD_MOTOR_RUMBLE :
+		motor == GBP_MOTOR_STOP_HARD ? PAD_MOTOR_STOP_HARD : PAD_MOTOR_STOP);
+}
+
 keys_t KeysPoll(bool menu_active)
 {
 	static bool x_alone, x_was, combo_was;
@@ -86,6 +105,8 @@ keys_t KeysPoll(bool menu_active)
 	for (int chan = 0; chan < SI_MAX_CHAN; chan++) {
 		uint16_t b = gc_controller.data[chan].held;
 		held_all |= b;
+		if (b)
+			active_pad = chan;
 		out.keys |= pad_keys(b);
 		relaxed |= SOCDBothPairs(pad_keys(b), &dirs);
 		out.keys |= axis(gc_controller.data[chan].stick.x, gc_controller.data[chan].stick.y, STICK_THRESHOLD);

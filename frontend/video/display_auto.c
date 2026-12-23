@@ -30,13 +30,15 @@ const char *const display_aspect_names[ASPECT_COUNT]  = { "4:3", "16:9", "Auto" 
 const char *const display_screen_tokens[DISPLAY_SCREEN_COUNT] = { "default", "normal", "full", "stretch" };
 const char *const display_screen_names[DISPLAY_SCREEN_COUNT]  = { "Default", "Normal", "Full", "Stretch" };
 const char *const display_filter_tokens[DISPLAY_FILTER_COUNT] = {
-	"none", "blend", "deflicker", "accumulate", "scale2xex", "scale2xplus", "scale2x", "eagle2x", "scan2x"
+	"none", "blend", "deflicker", "accumulate", "scale2xex", "scale2xplus", "scale2x", "eagle2x", "scan2x",
+	"scale3x"
 };
 const char *const display_filter_names[DISPLAY_FILTER_COUNT] = {
-	"None", "Blend", "Deflicker", "Accumulate", "Scale2xEx", "Scale2x+", "Scale2x", "Eagle2x", "Scan2x"
+	"None", "Blend", "Deflicker", "Accumulate", "Scale2xEx", "Scale2x+", "Scale2x", "Eagle2x", "Scan2x",
+	"Scale3x"
 };
-const char *const display_scaler_tokens[DISPLAY_SCALER_COUNT] = { "nearest", "bilinear", "area", "box" };
-const char *const display_scaler_names[DISPLAY_SCALER_COUNT]  = { "Nearest", "Bilinear", "Area", "Box" };
+const char *const display_scaler_tokens[DISPLAY_SCALER_COUNT] = { "nearest", "bilinear", "area", "box", "sharp" };
+const char *const display_scaler_names[DISPLAY_SCALER_COUNT]  = { "Nearest", "Bilinear", "Area", "Box", "Sharp bilinear" };
 const char *const display_dither_tokens[DISPLAY_DITHER_COUNT] = {
 	"none", "threshold", "bayer8x8", "bayer4x4", "bayer2x2", "cluster8x8", "cluster4x4"
 };

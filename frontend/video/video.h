@@ -84,6 +84,13 @@ uint32_t VideoGetNextField(void);
 /* VIDEO_SetPostRetraceCallback; the VI overlay needs the real one. */
 void VideoSetPostRetraceCallback(VIRetraceCallback callback);
 
+/* For the display lock (vi_lock.h): asked at each retrace, in the interrupt,
+ * how many lines (-1 to 1) longer to make the field that has just begun.
+ * NULL stops. False if the mode's timing can't change. */
+bool VideoSetTrimCallback(int (*callback)(void));
+/* The length of a line in time base ticks, 0 if the timing can't change. */
+uint32_t VideoLineTicks(void);
+
 void VideoBlackOut(void);
 
 /* Moves the whole picture on the TV, in VI pixels and lines, relative to

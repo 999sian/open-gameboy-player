@@ -65,6 +65,9 @@ static volatile bool link_enabled;
 static volatile uint32_t link_tx[LINK_QUEUE];
 static volatile unsigned link_head, link_tail;
 
+static gbp_rumble_t rumble;  /* the service thread's */
+static uint32_t logo_frames; /* in a row, up to the newest frame */
+
 static gbp_control_t control;
 static gbp_stats_t stats;
 
@@ -331,6 +334,11 @@ static void audio_cb(ARQRequest *req)
 	gbp_audio_decode(audio_pcm, audio_buf, &audio_fmt);
 }
 
+static uint64_t now_us(void)
+{
+	return ticks_to_microsecs(gettime());
+}
+
 /* Session start (§1.3): KEYPAD := 0, then the power-on write, then the
  * first pass without waiting, whose re-arm makes the device interrupt. */
 static void power_on(void)
@@ -343,6 +351,8 @@ static void power_on(void)
 	stats.power_ons++;
 	memset(&control, 0, sizeof control);
 	gbp_assembler_reset(&assembler);
+	gbp_rumble_reset(&rumble);
+	logo_frames = 0;
 	reset_rates();
 	irq_enable(true);
 	LWP_SemPost(irq_sem);
@@ -356,6 +366,8 @@ static void power_off(void)
 	reg_write8(GBP_REG_CONTROL, (uint8_t)GBP_POWER_OFF(v));
 	power_is = false;
 	control.powered = false;
+	gbp_rumble_reset(&rumble);
+	logo_frames = 0;
 	reset_rates();
 }
 
@@ -367,6 +379,11 @@ static void service_pass(void)
 	uint16_t k = keys & GBP_KEY_MASK;
 	if (control.gb_mode && !config.gb_lr)
 		k &= (uint16_t)~(GBP_KEY_L | GBP_KEY_R);
+	/* The logo is showing: the answer the game waits for. Holding a
+	 * direction prevents it (some video cartridges refuse to run on a
+	 * Game Boy Player). */
+	if (logo_frames && !(k & (GBP_KEY_RIGHT | GBP_KEY_LEFT | GBP_KEY_UP | GBP_KEY_DOWN)))
+		k = gbp_player_logo_keys(logo_frames - 1);
 
 	/* Status. */
 	bus_read(GBP_REG_IRQ, line_buf, GBP_LINE);
@@ -411,11 +428,19 @@ static void service_pass(void)
 	};
 	control = c;
 
-	bool blocked = c.gb_mode || c.link_port || !link_enabled;
+	bool blocked = c.gb_mode || c.link_port || !(link_enabled || rumble.active);
+	uint32_t word;
+	bool send = false;
 	if (!blocked && link_head != link_tail) {
-		gbp_encode32(line_buf, link_tx[link_tail]);
-		bus_write(GBP_REG_SIODATA, line_buf, GBP_LINE);
+		word = link_tx[link_tail];
 		link_tail = (link_tail + 1) % LINK_QUEUE;
+		send = true;
+	} else if (!blocked) {
+		send = gbp_rumble_next(&rumble, now_us(), &word);
+	}
+	if (send) {
+		gbp_encode32(line_buf, word);
+		bus_write(GBP_REG_SIODATA, line_buf, GBP_LINE);
 		sioctl |= GBP_SIOCTL_START;
 	}
 	ctl = (uint8_t)((ctl & ~GBP_CTRL_LINK_BLOCKED) | (blocked ? GBP_CTRL_LINK_BLOCKED : 0));
@@ -435,6 +460,15 @@ static void service_pass(void)
 			frame_slot = (frame_slot + 1) % GBP_FRAME_RING;
 			gbp_rate_tick(&frame_rate, 1, now, secs_to_ticks(1));
 			done = f;
+			if (config.enhance && !c.gb_mode && gbp_is_player_logo(f->pixels)) {
+				/* The conversation starts with the logo, not with
+				 * each of its frames. */
+				if (!logo_frames++)
+					gbp_rumble_logo(&rumble, now_us());
+				stats.logos++;
+			} else {
+				logo_frames = 0;
+			}
 		}
 		stats.resyncs = assembler.resyncs;
 	}
@@ -454,9 +488,11 @@ static void service_pass(void)
 	}
 
 	if (status & GBP_IRQ_LINK_RX) {
+		uint32_t reply = gbp_decode32(link_buf);
 		stats.link_words++;
+		gbp_rumble_reply(&rumble, now_us(), reply);
 		if (config.on_link)
-			config.on_link(gbp_decode32(link_buf), config.user);
+			config.on_link(reply, config.user);
 	}
 }
 
@@ -516,6 +552,8 @@ bool gbp_start(const gbp_config_t *cfg)
 	gbp_assembler_reset(&assembler);
 	link_head = link_tail = 0;
 	link_enabled = false;
+	gbp_rumble_reset(&rumble);
+	logo_frames = 0;
 	keys = 0;
 	power_want = true;
 	power_is = false;
@@ -596,6 +634,27 @@ void gbp_set_audio(uint16_t window, uint8_t left, uint8_t right)
 void gbp_set_gb_lr(bool pass)
 {
 	config.gb_lr = pass;
+}
+
+void gbp_set_enhance(bool on)
+{
+	uint32_t level;
+	_CPU_ISR_Disable(level);
+	config.enhance = on;
+	if (!on)
+		gbp_rumble_reset(&rumble);
+	_CPU_ISR_Restore(level);
+}
+
+gbp_motor_t gbp_get_motor(bool *connected)
+{
+	uint32_t level;
+	_CPU_ISR_Disable(level);
+	gbp_motor_t motor = rumble.motor;
+	if (connected)
+		*connected = rumble.connected;
+	_CPU_ISR_Restore(level);
+	return motor;
 }
 
 void gbp_set_power(bool on)

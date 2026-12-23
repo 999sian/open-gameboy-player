@@ -7,7 +7,8 @@
 # Consumers add -I<libgbp>/include and link lib/libgbp.a. GBP_CFLAGS is
 # passed through, e.g. GBP_CFLAGS=-DGBP_CHUNK_TILED=1 to try the other
 # guess for a gbp_regs.h setting on hardware, or GBP_CFLAGS=-DGBP_SIMULATE=2
-# for a simulated Game Boy Player in GB mode (1: GBA mode), for emulators.
+# for a simulated Game Boy Player in GB mode (1: GBA mode, 3: a GBA game that
+# uses rumble), for emulators.
 #
 # This Source Code Form is subject to the terms of the Mozilla Public
 # License, v. 2.0. If a copy of the MPL was not distributed with this
@@ -17,7 +18,7 @@
 LIBGBP   := $(dir $(abspath $(lastword $(MAKEFILE_LIST))))
 GBP_BUILD ?= $(LIBGBP)build
 GBP_LIBDIR ?= $(LIBGBP)lib
-SRCS     := gbp_codec.c gbp_interp.c gbp_sim.c gbp.c
+SRCS     := gbp_codec.c gbp_interp.c gbp_rumble.c gbp_sim.c gbp.c
 
 DEVKITPRO ?= /opt/devkitpro
 DEVKITPPC ?= $(DEVKITPRO)/devkitPPC
@@ -51,7 +52,11 @@ test:
 	$(HOSTCC) $(HOSTCFLAGS) -std=c11 -Wall -Wextra -Werror -fsanitize=address,undefined \
 		-I$(LIBGBP)include -o $(GBP_BUILD)/host/gbp_codec_test \
 		$(LIBGBP)tests/gbp_codec_test.c $(LIBGBP)src/gbp_codec.c $(LIBGBP)src/gbp_interp.c -lm
+	$(HOSTCC) $(HOSTCFLAGS) -std=c11 -Wall -Wextra -Werror -fsanitize=address,undefined \
+		-I$(LIBGBP)include -o $(GBP_BUILD)/host/gbp_rumble_test \
+		$(LIBGBP)tests/gbp_rumble_test.c $(LIBGBP)src/gbp_rumble.c
 	$(GBP_BUILD)/host/gbp_codec_test
+	$(GBP_BUILD)/host/gbp_rumble_test
 
 clean:
 	rm -rf $(GBP_BUILD) $(GBP_LIBDIR)

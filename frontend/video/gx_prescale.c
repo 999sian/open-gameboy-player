@@ -68,30 +68,59 @@ static void GXPrescaleCopyChannel(GXTexObj texobj, rect_t dst_rect, rect_t src_r
 
 	GX_GetTexObjAll(&texobj, &ptr, &width, &height, &format, &wrap_s, &wrap_t, &mipmap);
 
-	if (channel == GX_CH_RED) {
-		GX_SetScissor(0, 0, width << mipmap, height << mipmap);
-		GX_SetScissorBoxOffset(0, 0);
-		GX_ClearBoundingBox();
+	/* Enlarged by less than the texture has room for: repeat the last pixels
+	 * once more, for the linear filter to read past the edge. */
+	if (dst_rect.w < width) {
+		dst_rect.w += dst_rect.w / src_rect.w;
+		src_rect.w++;
+	}
+	if (dst_rect.h < height) {
+		dst_rect.h += dst_rect.h / src_rect.h;
+		src_rect.h++;
 	}
 
-	GX_Begin(GX_QUADS, GX_VTXFMT0, 4);
+	/* One strip, unless the picture is wider than the EFB. */
+	for (int strip = 0; strip == 0 || strip < width << mipmap; strip += GX_STRIP_WIDTH) {
+		uint16_t copy_w = MIN((width << mipmap) - strip, GX_STRIP_WIDTH);
 
-	GX_Position2s16(dst_rect.x, dst_rect.y);
-	GX_TexCoord2s16(src_rect.x, src_rect.y);
+		if (channel == GX_CH_RED || width << mipmap > GX_STRIP_WIDTH) {
+			GX_SetScissor(strip, 0, copy_w, height << mipmap);
+			GX_SetScissorBoxOffset(strip, 0);
+			GX_ClearBoundingBox();
+		}
 
-	GX_Position2s16(dst_rect.x + dst_rect.w, dst_rect.y);
-	GX_TexCoord2s16(src_rect.x + src_rect.w, src_rect.y);
+		GX_Begin(GX_QUADS, GX_VTXFMT0, 4);
 
-	GX_Position2s16(dst_rect.x + dst_rect.w, dst_rect.y + dst_rect.h);
-	GX_TexCoord2s16(src_rect.x + src_rect.w, src_rect.y + src_rect.h);
+		GX_Position2s16(dst_rect.x, dst_rect.y);
+		GX_TexCoord2s16(src_rect.x, src_rect.y);
 
-	GX_Position2s16(dst_rect.x, dst_rect.y + dst_rect.h);
-	GX_TexCoord2s16(src_rect.x, src_rect.y + src_rect.h);
+		GX_Position2s16(dst_rect.x + dst_rect.w, dst_rect.y);
+		GX_TexCoord2s16(src_rect.x + src_rect.w, src_rect.y);
 
-	GX_SetTexCopySrc(0, 0, width << mipmap, height << mipmap);
-	GX_SetTexCopyDst(width, height, GX_CTF_R8, mipmap);
+		GX_Position2s16(dst_rect.x + dst_rect.w, dst_rect.y + dst_rect.h);
+		GX_TexCoord2s16(src_rect.x + src_rect.w, src_rect.y + src_rect.h);
 
-	GX_CopyTex(ptr, channel == GX_CH_BLUE ? GX_TRUE : GX_FALSE);
+		GX_Position2s16(dst_rect.x, dst_rect.y + dst_rect.h);
+		GX_TexCoord2s16(src_rect.x, src_rect.y + src_rect.h);
+
+		GX_SetTexCopySrc(0, 0, copy_w, height << mipmap);
+		GX_SetTexCopyDst(width, height, GX_CTF_R8, mipmap);
+
+		/* 8x4 tiles of 32 bytes. */
+		GX_CopyTex((uint8_t *)ptr + strip / 8 * 32, channel == GX_CH_BLUE ? GX_TRUE : GX_FALSE);
+	}
+}
+
+/* A picture too large to preload (Scale3x) goes through the texture cache. */
+static void GXPrescaleLoadPlane(gx_surface_t *src, int ch)
+{
+	if (!src->region) {
+		if (src->dirty && ch == GX_CH_RED) GX_InvalidateTexAll();
+		GX_LoadTexObj(&src->obj[ch], GX_TEXMAP0);
+		return;
+	}
+	if (src->dirty) GX_PreloadEntireTexture(&src->obj[ch], &src->region[ch]);
+	GX_LoadTexObjPreloaded(&src->obj[ch], &src->region[ch], GX_TEXMAP0);
 }
 
 void GXPrescaleApply(gx_surface_t *dst, gx_surface_t *src)
@@ -137,8 +166,7 @@ void GXPrescaleApply(gx_surface_t *dst, gx_surface_t *src)
 	GX_LoadTlut(&src->lutobj[GX_CH_BLUE],  GX_TLUT2);
 
 	for (int ch = GX_CH_RED; ch <= GX_CH_BLUE; ch++) {
-		if (src->dirty) GX_PreloadEntireTexture(&src->obj[ch], &src->region[ch]);
-		GX_LoadTexObjPreloaded(&src->obj[ch], &src->region[ch], GX_TEXMAP0);
+		GXPrescaleLoadPlane(src, ch);
 
 		GXPrescaleCopyChannel(dst->obj[ch], dst->rect, src->rect, ch);
 	}
@@ -210,8 +238,7 @@ void GXPrescaleApplyDither(gx_surface_t *dst, gx_surface_t *src)
 	GX_LoadTlut(&src->lutobj[GX_CH_BLUE],  GX_TLUT2);
 
 	for (int ch = GX_CH_RED; ch <= GX_CH_BLUE; ch++) {
-		if (src->dirty) GX_PreloadEntireTexture(&src->obj[ch], &src->region[ch]);
-		GX_LoadTexObjPreloaded(&src->obj[ch], &src->region[ch], GX_TEXMAP0);
+		GXPrescaleLoadPlane(src, ch);
 
 		GX_LoadTexObj(&texobj, GX_TEXMAP7);
 
@@ -293,8 +320,7 @@ void GXPrescaleApplyDitherFast(gx_surface_t *dst, gx_surface_t *src)
 	for (int ch = GX_CH_RED; ch <= GX_CH_BLUE; ch++) {
 		int idx = state.retrace + ch;
 
-		if (src->dirty) GX_PreloadEntireTexture(&src->obj[ch], &src->region[ch]);
-		GX_LoadTexObjPreloaded(&src->obj[ch], &src->region[ch], GX_TEXMAP0);
+		GXPrescaleLoadPlane(src, ch);
 
 		if (state.dither > DITHER_THRESHOLD) {
 			GX_LoadTexObj(&texobj, GX_TEXMAP7);
@@ -615,21 +641,31 @@ void GXPrescaleAllocState(void)
 			GX_InitTlutObj(&tlutobj[i][ch], tlutdata[i][ch], GX_TL_IA8, 256);
 }
 
+unsigned GXPrescaleMax(uint16_t width, uint16_t height)
+{
+	/* Three times the source at most: 480 lines for the GBA, and the EFB
+	 * holds 528. More would cost fill rate and memory for little. */
+	unsigned n = MIN(3 / state.scale, MIN(1024 / width, 528 / height));
+	return MAX(n, 1);
+}
+
 rect_t GXPrescaleGetRect(uint16_t width, uint16_t height)
 {
 	rect_t rect;
+	int max = GXPrescaleMax(width, height);
 
 	float x = (viewport.w * state.zoom.x) / (state.scale * screen.w);
 	float y = (viewport.h * state.zoom.y) / (state.scale * screen.h);
 	float r = DegToRad(state.rotation);
 
-	int X = lrintf(x * fabsf(cosf(r)) + x * fabsf(sinf(r)));
-	int Y = lrintf(y * fabsf(cosf(r)) + y * fabsf(sinf(r)));
+	/* Rounded up, so that the linear filter never spans more than a pixel. */
+	int X = ceilf(x * fabsf(cosf(r)) + x * fabsf(sinf(r)) - .01);
+	int Y = ceilf(y * fabsf(cosf(r)) + y * fabsf(sinf(r)) - .01);
 
 	rect.x = 0;
 	rect.y = 0;
-	rect.w = width  * MIN(MAX(X, 1), 1024 / width);
-	rect.h = height * MIN(MAX(Y, 1),  640 / height);
+	rect.w = width  * MIN(MAX(X, 1), max);
+	rect.h = height * MIN(MAX(Y, 1), max);
 
 	return rect;
 }

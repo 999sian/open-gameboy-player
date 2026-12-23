@@ -86,7 +86,7 @@ extern const char *const table_viewer_tokens[], *const table_viewer_names[];
 enum { SOCD_OFF, SOCD_NEUTRAL, SOCD_COUNT };
 extern const char *const table_socd_tokens[], *const table_socd_names[];
 
-/* audio_buffer: GBI Standard's 8 x 12 ms ring, or SR/HF's 4 (10 §3.C). */
+/* audio_buffer: how much sound is held ready. The program sets the amounts. */
 enum { AUDIOBUF_NORMAL, AUDIOBUF_LOW, AUDIOBUF_COUNT };
 extern const char *const table_audio_buffer_tokens[], *const table_audio_buffer_names[];
 

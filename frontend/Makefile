@@ -6,7 +6,7 @@
 #   make            build lib/libgcfrontend.a
 #   make clean
 #
-# Consumers add -I<dir> for each of video, input, ui, settings and gba, and
+# Consumers add -I<dir> for each of video, input, ui, settings, audio and gba, and
 # link -lgcfrontend before -logc. Variables a consumer can set:
 #
 #   GCF_BUILD    object directory (default build/)
@@ -35,7 +35,7 @@ GCF_OPT    ?= -O2
 GCF_CFLAGS ?=
 GBA_TITLE  ?= GameCube controller
 
-DIRS       := video input ui settings
+DIRS       := video input ui settings audio
 SRCS       := $(foreach d,$(DIRS),$(wildcard $(GCF)/$(d)/*.c))
 OBJS       := $(patsubst $(GCF)/%.c,$(GCF_BUILD)/%.o,$(SRCS)) $(GCF_BUILD)/gba_controller.bin.o
 

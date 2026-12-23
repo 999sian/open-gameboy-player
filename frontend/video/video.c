@@ -32,6 +32,7 @@ static video_mode_t current;
 static double refresh_hz;
 static unsigned retraces_per_draw = 1;
 static VIRetraceCallback post_retrace_cb;
+static int (*trim_cb)(void);
 
 /* Retraces since the first one after VideoSetup, timed by the OS clock. */
 static uint64_t measure_start, measure_last;
@@ -52,6 +53,8 @@ static void vblank_cb(uint32_t retrace)
 static void post_retrace(uint32_t retrace)
 {
 	/* libogc2 has just flushed its registers: lay the overlay's over them. */
+	if (trim_cb)
+		VIRiceSetTrim(trim_cb());
 	VIRiceRetrace();
 	if (post_retrace_cb)
 		post_retrace_cb(retrace);
@@ -316,6 +319,18 @@ uint32_t VideoGetNextField(void)
 void VideoSetPostRetraceCallback(VIRetraceCallback callback)
 {
 	post_retrace_cb = callback;
+}
+
+bool VideoSetTrimCallback(int (*callback)(void))
+{
+	bool ok = VIRiceSetTrimming(callback != NULL);
+	trim_cb = ok ? callback : NULL;
+	return ok;
+}
+
+uint32_t VideoLineTicks(void)
+{
+	return VIRiceLineTicks(secs_to_ticks(1));
 }
 
 void VideoSetPictureOffset(int x, int y)

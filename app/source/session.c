@@ -19,6 +19,8 @@
 #include <gbp/gbp.h>
 #include "audio.h"
 #include "frame_queue.h"
+#include "frontend.h"
+#include "keys.h"
 #include "present.h"
 #include "session.h"
 #include "settings.h"
@@ -48,6 +50,7 @@ static void on_frame(const gbp_frame_t *f, void *user)
 {
 	(void)user;
 	FrameQueuePush(&queue, f);
+	FrontendFrameArrived(f->timestamp);
 }
 
 static const gbp_frame_t *take_frame(uint64_t cutoff, bool latest)
@@ -114,6 +117,7 @@ void SessionStop(void)
 	if (!running)
 		return;
 	gbp_stop();
+	KeysRumble(GBP_MOTOR_STOP);
 	AudioStop();
 	running = false;
 }
@@ -193,7 +197,8 @@ void SessionDraw(bool faded)
 	PresentFlipTime(&flip, &period);
 	gbp_interp_t in;
 	gbp_interp_begin(&in, flip - period, period);
-	bool interp = SettingsInterpolate() && !settings.blend;
+	/* Locked, every refresh has exactly one frame: nothing to blend. */
+	bool interp = SettingsInterpolate() && !settings.blend && !FrontendLocked();
 
 	/* Bound catch-up work to one ring. Stateful effects need the frames
 	 * in order, but an unfiltered draw only displays the newest one. */
@@ -280,6 +285,7 @@ void SessionSettingsChanged(void)
 	else
 		gbp_set_audio(windows[settings.audio_window], 0, 0);
 	gbp_set_gb_lr(settings.gb_lr);
+	gbp_set_enhance(settings.rumble);
 	AudioSetLowLatency(settings.audio_buffer == AUDIOBUF_LOW);
 	resize = true;
 }
@@ -322,6 +328,11 @@ bool SessionPowered(void)
 	return powered;
 }
 
+gbp_motor_t SessionMotor(void)
+{
+	return running && powered && !held_reset ? gbp_get_motor(NULL) : GBP_MOTOR_STOP;
+}
+
 void SessionDescribe(char *out, unsigned size)
 {
 	if (!running) {
@@ -336,7 +347,9 @@ void SessionDescribe(char *out, unsigned size)
 	const char *what = !c.valid ? "Waiting for the Game Boy Player"
 		: c.gb_mode ? (c.cart ? "Game Boy Game Pak" : "Game Boy")
 		: (c.cart ? "Game Boy Advance Game Pak" : "Game Boy Advance");
-	snprintf(out, size, "%s, power %s", what, powered ? "on" : "off");
+	bool rumble;
+	gbp_get_motor(&rumble);
+	snprintf(out, size, "%s, %s", what, rumble ? "rumble ready" : "power on");
 }
 
 void SessionDiagnostics(char *out, unsigned size)
@@ -374,6 +387,8 @@ void SessionCounters(char *out, unsigned size)
 {
 	gbp_stats_t st;
 	gbp_get_stats(&st);
-	snprintf(out, size, "Skip %u Gaps %u T%u R%u DSP%u", (unsigned)skipped, AudioUnderruns(),
-	         (unsigned)st.timeouts, (unsigned)st.resyncs, AudioEmptyIRQs());
+	char audio[48];
+	AudioStatus(audio, sizeof audio);
+	snprintf(out, size, "Skip %u T%u R%u %s", (unsigned)skipped,
+	         (unsigned)st.timeouts, (unsigned)st.resyncs, audio);
 }

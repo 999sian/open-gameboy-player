@@ -32,6 +32,8 @@ unsigned DisplayFilterScale(int filter)
 		case FILTER_EAGLE2X:
 		case FILTER_SCAN2X:
 			return 2;
+		case FILTER_SCALE3X:
+			return 3;
 		default:
 			return 1;
 	}

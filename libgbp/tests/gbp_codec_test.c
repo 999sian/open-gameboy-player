@@ -460,6 +460,152 @@ static void test_audio(void)
 	CHECK(pcm[0] == want && pcm[1] == want, "GBA mono %d %d want %d", pcm[0], pcm[1], want);
 }
 
+/* ---- Fast paths against simple references ------------------------------ */
+
+/* Bytes that are random, or nearly all 0 or 1 bits to reach the clamps. */
+static void random_bytes(uint8_t *p, unsigned n, unsigned kind)
+{
+	for (unsigned i = 0; i < n; i++) {
+		uint32_t r = rnd();
+		p[i] = (uint8_t)(kind == 0 ? r : kind == 1 ? r | r >> 8 | r >> 16 | r >> 24
+		                                           : r & r >> 8 & r >> 16 & r >> 24);
+	}
+}
+
+/* Counts one bit at a time, straight from the format's description. */
+static void reference_audio(int16_t *out, const uint8_t *block, const gbp_audio_format_t *fmt)
+{
+	const unsigned window = fmt->window == 512 ? 512 : 256;
+	for (unsigned frame = 0; frame < GBP_AUDIO_FRAMES; frame++) {
+		unsigned start = frame * (GBP_AUDIO_BLOCK_SIZE / GBP_AUDIO_FRAMES) / window * window;
+		int sum[2] = {0, 0};
+		for (unsigned i = 0; i < window; i++)
+			for (unsigned bit = 0; bit < 8; bit++) {
+				int level = (block[start + i] >> bit & 1) ? 1 : -1; /* half a unit */
+				if (i % 8 == fmt->left)
+					sum[0] += level;
+				if (i % 8 == fmt->right)
+					sum[1] += level;
+			}
+		if (fmt->mono)
+			sum[0] = sum[1] = sum[0] + sum[1];
+		else
+			sum[0] *= 2, sum[1] *= 2;
+		for (unsigned side = 0; side < 2; side++)
+			*out++ = (int16_t)clamp(sum[side] * (int)(32768 / window) / 2);
+	}
+}
+
+static void test_audio_reference(void)
+{
+	static uint8_t block[GBP_AUDIO_BLOCK_SIZE];
+	int16_t got[GBP_AUDIO_FRAMES * 2 + 2], want[GBP_AUDIO_FRAMES * 2];
+	for (unsigned n = 0; n < 6; n++) {
+		random_bytes(block, sizeof block, n % 3);
+		for (unsigned mode = 0; mode < 4 * 64; mode++) {
+			gbp_audio_format_t fmt = {
+				.window = mode & 64 ? 512 : 256, .mono = mode & 128,
+				.left = mode & 7, .right = mode >> 3 & 7,
+			};
+			reference_audio(want, block, &fmt);
+			got[GBP_AUDIO_FRAMES * 2] = got[GBP_AUDIO_FRAMES * 2 + 1] = 0x55AA;
+			gbp_audio_decode(got, block, &fmt);
+			CHECK(!memcmp(got, want, sizeof want), "block %u window %u left %u right %u mono %d",
+			      n, fmt.window, fmt.left, fmt.right, fmt.mono);
+			CHECK(got[GBP_AUDIO_FRAMES * 2] == 0x55AA && got[GBP_AUDIO_FRAMES * 2 + 1] == 0x55AA, "overrun");
+		}
+	}
+}
+
+/* Random chunks, into frames at every halfword offset within a cache line. */
+static void test_video_reference(void)
+{
+	enum { PIXELS = GBP_WIDTH * GBP_HEIGHT };
+	static uint8_t raw[GBP_VIDEO_CHUNK_SIZE];
+	static _Alignas(32) uint16_t got[PIXELS + 32], want[PIXELS + 32];
+	for (unsigned n = 0; n < 64; n++) {
+		uint16_t *to = got + n % 17;
+		unsigned index = rnd() % GBP_CHUNKS_PER_FRAME;
+		uint64_t sum = 0;
+		random_bytes(raw, sizeof raw, n % 3);
+		memset(got, 0xA5, sizeof got);
+		memset(want, 0xA5, sizeof want);
+		for (unsigned i = 0; i < GBP_CHUNK_PIXELS; i++) {
+			unsigned p = raw[4 * i + GBP_PIXEL_HI_BYTE] << 8 | raw[4 * i + GBP_PIXEL_LO_BYTE];
+			sum += (uint64_t)p << (i % 2 ? 0 : 16);
+			p &= GBP_PIXEL_COLOUR_MASK;
+#if GBP_PIXEL_SWAP_RB
+			p = p >> 10 | (p & 0x3E0) | (p & 31) << 10;
+#endif
+			want[n % 17 + index * GBP_CHUNK_PIXELS + i] = (uint16_t)p;
+		}
+		gbp_chunk_unpack(to, index, raw);
+		CHECK(!memcmp(got, want, sizeof got), "chunk %u, sample %u", index, n);
+
+		uint32_t check = (uint32_t)sum + (uint32_t)(sum >> 32), sums[GBP_CHUNKS_PER_FRAME];
+		gbp_assembler_t a = { .next = index };
+		if (gbp_chunk_is_frame_start(raw))
+			index = 0;
+		gbp_assembler_push_checked(&a, to, raw, sums);
+		CHECK(sums[index] == check && gbp_chunk_checksum(raw) == check, "checksum, sample %u", n);
+	}
+}
+
+static void test_tile_reference(void)
+{
+	enum { PIXELS = GBP_WIDTH * GBP_HEIGHT };
+	static _Alignas(32) uint16_t got[PIXELS + 32], want[PIXELS + 32];
+	random_bytes((uint8_t *)frame, sizeof frame, 0); /* bit 15 set in places */
+	for (unsigned n = 0; n < 68; n++) {
+		bool swap = n & 1;
+		unsigned w = n < 34 ? 4 * (1 + rnd() % 60) : GBP_WIDTH, h = n < 34 ? 4 * (1 + rnd() % 40) : GBP_HEIGHT;
+		unsigned x0 = rnd() % ((GBP_WIDTH - w) / 4 + 1) * 4, y0 = rnd() % ((GBP_HEIGHT - h) / 4 + 1) * 4;
+		unsigned offset = n / 2 % 17;
+		memset(got, 0xA5, sizeof got);
+		memset(want, 0xA5, sizeof want);
+		for (unsigned y = 0; y < h; y++)
+			for (unsigned x = 0; x < w; x++) {
+				unsigned p = frame[(y0 + y) * GBP_WIDTH + x0 + x];
+				if (swap)
+					p = (p >> 10 & 31) | (p & 0x3E0) | (p & 31) << 10;
+				want[offset + (y / 4 * (w / 4) + x / 4) * 16 + y % 4 * 4 + x % 4] = (uint16_t)(p | 0x8000);
+			}
+		gbp_tile_rgb5a3(got + offset, frame, x0, y0, w, h, swap);
+		CHECK(!memcmp(got, want, sizeof got), "%ux%u at %u,%u offset %u swap %d", w, h, x0, y0, offset, swap);
+	}
+}
+
+/* Every pixel decides the border test exactly when it is outside the picture. */
+static void test_border_reference(void)
+{
+	memset(frame, 0x5A, sizeof frame);
+	for (unsigned y = 0; y < GBP_HEIGHT; y++)
+		for (unsigned x = 0; x < GBP_WIDTH; x++) {
+			bool inside = x >= GBP_GB_X && x < GBP_GB_X + GBP_GB_WIDTH &&
+			              y >= GBP_GB_Y && y < GBP_GB_Y + GBP_GB_HEIGHT;
+			frame[y * GBP_WIDTH + x] ^= 1;
+			CHECK(gbp_gb_border_is_plain(frame) == inside, "pixel %u,%u", x, y);
+			frame[y * GBP_WIDTH + x] ^= 1;
+		}
+}
+
+/* Mostly clean register lines, around the point where the short cut stops. */
+static void test_nearly_clean_registers(void)
+{
+	uint8_t line[GBP_LINE];
+	for (unsigned n = 0; n < 8192; n++) {
+		uint32_t v = rnd();
+		if (n & 1)
+			gbp_encode8(line, (uint8_t)v);
+		else
+			gbp_device_line16(line, (uint16_t)v);
+		for (unsigned k = n >> 1 & 15; k; k--)
+			line[rnd() % GBP_LINE] ^= (uint8_t)(1u << rnd() % 8);
+		CHECK(gbp_decode8(line) == reference_vote(line, 1, 1), "byte sample %u", n);
+		CHECK(gbp_decode16(line) == reference_vote(line, 2, 4), "halfword sample %u", n);
+	}
+}
+
 /* ---- Registers --------------------------------------------------------- */
 
 static void test_regs(void)
@@ -584,6 +730,11 @@ int main(void)
 	test_tiling();
 	test_gb_border();
 	test_audio();
+	test_audio_reference();
+	test_video_reference();
+	test_tile_reference();
+	test_border_reference();
+	test_nearly_clean_registers();
 
 	printf("%d checks, %d failures\n", checks, failures);
 	return failures != 0;

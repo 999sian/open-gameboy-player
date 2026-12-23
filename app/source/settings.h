@@ -13,6 +13,7 @@
 
 #include <stdbool.h>
 #include "display.h"   /* libgcfrontend: SCAN_*, TIMING_*, SWITCH_*, ASPECT_* */
+#include "game.h"      /* libgcfrontend: per-game settings */
 #include "options.h"   /* libgcfrontend: option_t */
 #include "tables.h"    /* libgcfrontend: the shared settings' values */
 /* LINES is GBI HF's --crop-auto: only the GBP's black lines above and
@@ -30,6 +31,7 @@ typedef struct {
 	int interpolation; /* INTERP_* (tables.h) */
 	int colour_profile;/* profile.h COLOUR_PROFILE_* */
 	int gb_crop;       /* CROP_* */
+	int clock_lock;    /* 0/1: the display follows the Game Boy Player's clock */
 	int strobe;        /* 0/1, 120 Hz modes only */
 	int video_buffers; /* VBUF_* */
 	int vfilter;       /* VFILTER_* */
@@ -47,6 +49,7 @@ typedef struct {
 	int mono;          /* 0/1 */
 	int audio_window;  /* AUDIO_WINDOW_* */
 	int audio_swap;    /* 0/1: swap the left and right streams */
+	int rumble;        /* 0/1: games made for the Game Boy Player may use the motor */
 	int gb_lr;         /* 0/1: pass L and R to the GBA in GB mode */
 } settings_t;
 
@@ -76,6 +79,19 @@ bool SettingsInterpolate(void);
 void SettingsLoad(const char *boot_path);
 /* Writes it if anything changed. False if it couldn't. */
 bool SettingsSave(void);
+/* Per-game settings: apps/open-gameboy-player/games/<name>.ini holds a
+ * game's own picture and control settings (settings.c lists which). The
+ * cartridge can't be recognised, so the user picks the game; the choice is
+ * kept until it is changed. */
+#define SETTINGS_MAX_GAMES 128
+/* The game in use, or "" for none. */
+const char *SettingsGame(void);
+/* Saves, then switches to that game ("" for none), making its file from the
+ * settings in use if it has none. False, with nothing switched, if a file
+ * couldn't be read or written. Apply the settings afterwards. */
+bool SettingsSetGame(const char *name);
+/* The games with a file, sorted. */
+unsigned SettingsGames(char names[][GAME_NAME_MAX + 1], unsigned max);
 /* "dvd", "carda" etc., or NULL without storage. */
 const char *SettingsDevice(void);
 

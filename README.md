@@ -38,7 +38,7 @@ Open the menu and take a photo of the counters under the frame rate, then anothe
 
 ## Build
 
-You need devkitPPC, libogc2 and devkitARM.
+You need devkitPPC, libogc2, libansnd (`libogc2-libansnd`) and devkitARM.
 
 ```sh
 git clone https://github.com/999sian/open-gameboy-player.git

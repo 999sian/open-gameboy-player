@@ -235,6 +235,10 @@ static struct {
 	u16 adjustedDispPosY;
 	bool scaler;
 	u16 regs[57];
+	/* Field length changes (VIRiceSetTrim): lines added to each field. */
+	bool trimmed;
+	s8 trim, odd_trim, even_trim;
+	u16 base[57];
 } vir;
 
 static const struct _timing *gettiming(u32 fmt, u32 flags)
@@ -280,6 +284,27 @@ uint32_t VIRiceBaseTvMode(uint32_t fmt, uint32_t flags)
 
 	/* libogc2 sets progressive up for NTSC, PAL, MPAL, DEBUG_PAL and EURGB60. */
 	return VI_TVMODE(tv, scan);
+}
+
+/* Makes a field longer or shorter: its post-blanking, the colour burst's
+ * blanking at its end, and the interrupt at the end of the odd one. */
+static void apply_trim(bool odd, int lines)
+{
+	u16 *regs = vir.regs, *base = vir.base;
+	int half = lines * 2;
+
+	if (odd) {
+		vir.odd_trim = lines;
+		regs[6] = base[6] + half;
+		regs[10] = base[10] + (half << 5);
+		regs[11] = base[11] + (half << 5);
+		regs[24] = base[24] + lines;
+	} else {
+		vir.even_trim = lines;
+		regs[8] = base[8] + half;
+		regs[12] = base[12] + (half << 5);
+		regs[13] = base[13] + (half << 5);
+	}
 }
 
 /* libogc-rice VIDEO_Configure and its helpers, writing vir.regs. */
@@ -402,6 +427,18 @@ static void compute_regs(void)
 	regs[7] = prbodd;
 	regs[8] = psbeven;
 	regs[9] = prbeven;
+
+	/* Lines come and go after the picture. With none there to drop, the
+	 * picture moves up by one. */
+	if (vir.trimmed) {
+		regs[6] += 2;
+		regs[7] -= 2;
+		regs[8] += 2;
+		regs[9] -= 2;
+	}
+	memcpy(vir.base, regs, sizeof vir.base);
+	apply_trim(true, vir.odd_trim);
+	apply_trim(false, vir.even_trim);
 }
 
 bool VIRiceConfigure(const GXRModeObj *rm, uint32_t fmt, uint32_t flags)
@@ -480,14 +517,38 @@ float VIRiceRetraceRate(uint32_t fmt, uint32_t flags, uint32_t xfbMode)
 	return rate;
 }
 
-/* libogc-rice __getCurrentHalfLine / __getCurrentFieldEvenOdd. */
-uint32_t VIRiceGetNextField(void)
+bool VIRiceSetTrimming(bool on)
+{
+	uint32_t level;
+	_CPU_ISR_Disable(level);
+	/* Records without two half-lines to spare before the picture can't. */
+	on = on && vir.active && vir.timing->prbOdd >= 6 && vir.timing->prbEven >= 6;
+	if (on != vir.trimmed) {
+		vir.trimmed = on;
+		vir.trim = vir.odd_trim = vir.even_trim = 0;
+		if (vir.active)
+			compute_regs();
+	}
+	_CPU_ISR_Restore(level);
+	return on;
+}
+
+void VIRiceSetTrim(int lines)
+{
+	vir.trim = vir.trimmed ? lines : 0;
+}
+
+uint32_t VIRiceLineTicks(uint32_t ticks_per_second)
 {
 	if (!vir.active)
-		return VIDEO_GetNextField();
-	if (vir.xfbMode >= VI_XFBMODE_AF)
-		return VI_FRAME;
+		return 0;
+	uint32_t clock = vir.flags & VIR_CLOCK_54MHZ ? 27000000 : 13500000;
+	return (uint32_t)((uint64_t)ticks_per_second * vir.timing->hlw * 2 / clock);
+}
 
+/* The half-line being shown, from 0 at the start of the odd field. */
+static uint32_t current_half_line(void)
+{
 	uint32_t level, vpos, vpos_old, hpos;
 	_CPU_ISR_Disable(level);
 	vpos = _viReg[22] & 0x7ff;
@@ -498,8 +559,23 @@ uint32_t VIRiceGetNextField(void)
 	} while (vpos_old != vpos);
 	_CPU_ISR_Restore(level);
 
-	uint32_t hline = ((vpos - 1) << 1) + (hpos - 1) / vir.timing->hlw;
-	uint32_t field = hline < vir.timing->nhlines ? VI_FIELD_ABOVE : VI_FIELD_BELOW;
+	return ((vpos - 1) << 1) + (hpos - 1) / vir.timing->hlw;
+}
+
+static bool in_odd_field(void)
+{
+	return (int)current_half_line() < vir.timing->nhlines + vir.odd_trim * 2;
+}
+
+/* libogc-rice __getCurrentHalfLine / __getCurrentFieldEvenOdd. */
+uint32_t VIRiceGetNextField(void)
+{
+	if (!vir.active)
+		return VIDEO_GetNextField();
+	if (vir.xfbMode >= VI_XFBMODE_AF)
+		return VI_FRAME;
+
+	uint32_t field = in_odd_field() ? VI_FIELD_ABOVE : VI_FIELD_BELOW;
 	return field ^ ((vir.adjustedDispPosY & 1) ^ 1);
 }
 
@@ -555,6 +631,12 @@ void VIRiceRetrace(void)
 {
 	if (!vir.active)
 		return;
+
+	/* Only the field that has just begun: changing the odd field's end
+	 * during the even one would move the interrupt it has just raised to a
+	 * line still to come, and raise it again. */
+	if (vir.trimmed)
+		apply_trim(in_odd_field(), vir.trim);
 
 	for (unsigned i = 0; i < sizeof owned; i++) {
 		unsigned r = owned[i];

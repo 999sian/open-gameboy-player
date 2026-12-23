@@ -32,8 +32,126 @@ answered.
 | T10 | **GB mode** | A DMG and a CGB cartridge | "Game Boy Game Pak"; 160x144 picture at (40, 8); L/R do nothing | GB geometry; L/R masking |
 | T11 | **Power cycle / cartridge swap** | Hold the console's Reset button, swap the cartridge, release. Also tap B+X+Start | The GBA cold-boots with the new cartridge; no hang | teardown order (interrupt masked before touching the device) |
 | T12 | **Sleep** | A GBA game with a sleep feature | Menu: "sleep 1"; the game wakes at once | status bit 4 meaning; the 0x0304/0x0300 wake write |
-| T13 | **Link tunnel** | Not driven by Open GameBoy Player yet (libgbp has `gbp_link_send`/`on_link`). Needs GBP-logo detection, then the rumble handshake | — | link word layout; CONTROL bit 7 / SIOCTL bit 7 handshake |
+| T13 | **Rumble** | Settings → Controls → Rumble = On (the default), a GameCube controller with a motor, and a game with Game Boy Player rumble: Pokémon Pinball: Ruby & Sapphire, Super Mario Advance 4, Mario & Luigi: Superstar Saga, Drill Dozer | The game shows the Game Boy Player logo at start-up; the menu (X) then says "rumble ready"; the controller shakes and stops with the game, and never sticks on. Hz, T and R as in T5 | logo colours as the hardware delivers them; link word layout; CONTROL bit 7 / SIOCTL bit 7 handshake |
 | T14 | **Exit and relaunch** with the GBA left running (`gbp_detach`) | Exit, start Open GameBoy Player again | Record whether the game resumes or the GBA reboots | power-edge semantics |
+
+## Sound output
+
+The sound output was rewritten for the DSP library libansnd, and has only run in
+Dolphin. Do T1 to T5 first: they show that the Game Boy Player itself is
+delivering sound. Then work through these in order, and stop at the first
+failure that makes the rest meaningless.
+
+The third status line in the in-game menu (X) reads, for example,
+`Skip 0 T0 R0 Gaps 0 Buf 42ms DSP 8% E0`:
+
+- **Gaps**: times playback ran out of sound. Resets when the cartridge is powered off.
+- **Buf**: sound waiting to be played.
+- **DSP**: how busy the sound processor is.
+- **E**: DSP interrupts that arrived with no message. Not a fault alone.
+
+| # | Test | How | Pass | Risk it covers |
+|---|---|---|---|---|
+| A1 | **Sound at all** | Boot with a cartridge, Sound buffer = Normal | Music within a second of the picture; no hang at start | DSP start-up; ARAM playback |
+| A2 | **Shares the bus** | Play 5 minutes. Note Hz, irq/s, T, R and Gaps at the start and end | Hz 65536 ± 16, irq/s as in T4, T and R not climbing, Gaps still 0 | sound uploads and Game Boy Player traffic use the same ARAM bus. **The main risk** |
+| A3 | **Clean tone** | The `tone-1000`, `tone-5000`, `tone-10000` builds, against `old-tone-*` | New: one pure note. Old: the same note with a rough, buzzy edge | DSP resampling |
+| A4 | **No false notes** | `tone-30000`, against `old-tone-30000` | New: much quieter than the old build's whistle (about 10 dB), but not silent | filtering of treble above hearing |
+| A5 | **Steady buffer** | Play 30 minutes. Note Buf every 10 minutes | Within about 10 ms of 42 ms throughout; Gaps 0 | clock matching |
+| A6 | **Low buffer** | Sound buffer = Low, 10 minutes | Buf about 26 ms; Gaps 0 | the smaller safety margin |
+| A7 | **Interruptions** | Open and close the menu 10 times; power off and on; hold Reset and swap cartridges; sleep and wake a game | Sound returns each time within a second, with no loud pop or stuck note | stop and restart |
+| A8 | **Left and right** | A game or test ROM with stereo sound; Swap left/right off | Left is left | channel order through ARAM |
+| A9 | **Exit** | Exit to Swiss, then start a commercial game | The game's own sound works | leaving the DSP and ARAM usable |
+
+What failures mean:
+
+- **A1 hangs on a black screen:** the DSP never started. Record the console model.
+- **A1 is silent but Buf moves:** the DSP is running and not reading ARAM properly.
+- **A2 has Hz low, or T or R climbing:** sound uploads are holding up the bus.
+  Try `GCAUDIO_SLOT_FRAMES` blocks split smaller with `ARQ_SetChunkSize`.
+- **A5 drifts steadily one way:** the rate trim isn't holding; note the direction.
+- **Gaps climb only in A6:** Low is too low for real hardware. Raise `PRIME_LOW_MS`.
+
+Build a tone program with
+`make EXTRA_CFLAGS=-DOGBP_TEST_TONE=1000`. It replaces the cartridge's sound,
+so a Game Boy Player with a cartridge still has to be running.
+
+### Report
+
+Copy this for each session:
+
+```
+Console / region:            Game Boy Player revision:
+Loader:                      Video cable or adapter:
+Sound path (TV, HDMI adapter, amplifier):
+Commit:                      Cartridge:
+
+A1 pass/fail:
+A2 pass/fail:   start Hz ____ irq/s ____ T__ R__ Gaps__   end Hz ____ irq/s ____ T__ R__ Gaps__
+A3 pass/fail:   1000 __  5000 __  10000 __
+A4 pass/fail:
+A5 pass/fail:   Buf 0 min __  10 min __  20 min __  30 min __   Gaps __
+A6 pass/fail:   Buf __  Gaps __
+A7 pass/fail:   which step:
+A8 pass/fail:
+A9 pass/fail:
+DSP % (highest seen):        E (at end):
+What it sounded like, and when it happened:
+```
+
+A phone recording held to the speaker is enough for a crackle or wrong pitch.
+
+## Picture scaling and speed
+
+The Scale3x filter, the Sharp bilinear scaler and the faster decoder have only
+run in Dolphin and an emulated CPU. V1 to V4 can be repeated in SameBoy GC with a ROM.
+
+| # | Test | How | Pass | Risk it covers |
+|---|---|---|---|---|
+| V1 | **Scale3x** | Filter = Scale3x, Integer scale = 3x, 480p, a GBA game, 5 minutes | Smooth diagonals; no seam or shift about 640 pixels across; steady frame rate | the GBA picture is drawn in two strips, and its planes go through the texture cache |
+| V2 | **Scale3x with interpolation** | As V1 with Interpolation = On | Frame rate as with Filter = None | fill rate; Dolphin doesn't model it |
+| V3 | **Sharp bilinear** | Filter = None, Scaler = Sharp bilinear, Screen size = Default, then Full | Pixels of even width with thin soft edges; frame rate as with Area | fill rate |
+| V4 | **Switching** | Step through every Filter and Scaler with a game running, twice | No black, torn or garbled picture; no "Video memory full" | texture memory reuse |
+| V5 | **Decoder** | Play 10 minutes, no filter. Watch for wrong pixels; note T, R, resyncs and Gaps | No stray 8-pixel or 4-line blocks; no clicks; counters not climbing | cache prefetch beside live DMA. **The main risk** |
+| V6 | **CPU picture writer** | Picture writer = CPU, 5 minutes, menu opened and closed | Picture identical to before, no stray lines | the cache-line clears in `colour.c` |
+
+```
+V1 pass/fail:   fps __   seam at 640? __
+V2 pass/fail:   fps __   with Filter = None: fps __
+V3 pass/fail:   fps __   with Area: fps __
+V4 pass/fail:   which setting:
+V5 pass/fail:   T__ R__ resyncs__ Gaps__
+V6 pass/fail:
+```
+
+## Display lock
+
+*Lock to Game Boy Player* (Settings → Video) has only run in Dolphin with a simulated
+Game Boy Player. Set Refresh rate to the Game Boy's 59.73 Hz first; the setting isn't
+offered otherwise. While it is on, the in-game menu (X) has a fourth status line, such as
+`Lock +4us lead 6.5ms 79`: the error, how long pictures are ready before they are
+shown, and the lines added or removed so far.
+
+**If the picture is lost,** switch the console off, and on a computer delete the
+`clock_lock` line from `apps/open-gameboy-player/settings.ini`.
+
+| # | Test | How | Pass | Risk it covers |
+|---|---|---|---|---|
+| L1 | **Does the display accept it** | 480p, turn the lock on during a game, 5 minutes | No blackout, resync message, roll or jump, beyond one small shift when it is switched on | the length of a field changes by one line. **The main risk** |
+| L2 | **Does it hold** | Read the Lock line at the start, after 5 and after 30 minutes | Error stays within ±200 us; the lead doesn't wander | the real clock difference and jitter |
+| L3 | **Smoothness** | A steadily scrolling scene, 2 minutes with it off, then on | Off: an occasional hitch. On: none | one picture for each refresh |
+| L4 | **Lag** | Phone at 240 fps filming button and screen, 10 presses each, off and on | On is lower on average and more even | the point of the setting |
+| L5 | **Other modes** | L1 again in 480i and 240p, where the display takes them | As L1 | half-line timing in interlaced modes |
+| L6 | **Interruptions** | Menu 10 times, power off and on, swap cartridges, exit | Locks again within a second; the menu stays live with the GBA off | losing and regaining the clock |
+
+```
+Display / scaler / cable:
+L1 pass/fail:   what the display did:
+L2 pass/fail:   start ____us  5 min ____us  30 min ____us   lead ____ms
+L3 pass/fail:   hitches off __  on __
+L4 pass/fail:   average off ____ms  on ____ms
+L5 pass/fail:   480i __  240p __
+L6 pass/fail:   which step:
+```
 
 ## If something fails
 
@@ -46,6 +164,9 @@ answered.
   that way, but the picture should appear.
 - **T7 colours wrong:** rebuild with `GBP_CFLAGS=-DGBP_PIXEL_SWAP_RB=1`.
 - **T6 resyncs keep climbing:** try `GBP_CFLAGS=-DGBP_FRAME_START_MASK=0x80800000u`.
+- **T13, no logo:** the game didn't see a Game Boy Player: check that no direction was
+  held. **Logo but never "rumble ready":** either the logo wasn't recognised or the link
+  gave no answers. A photo of the logo screen and of the menu helps.
 - **T9 buzz or wrong pitch:** compare the 256 and 512 windows, and log a few
   raw audio blocks for the decoder.
 
@@ -54,7 +175,9 @@ answered.
 Recent Dolphin builds emulate a Game Boy Player through mGBA. It is useful
 before T1 as a smoke test, but its audio byte layout and interrupt model
 differ from the hardware: do not tune the audio decoder or the acknowledge
-logic against it. Use a separate Dolphin user directory, with a GBA BIOS
+logic against it. Sound needs Dolphin's low-level DSP emulation
+(`-C Dolphin.Core.DSPHLE=False`): the default doesn't know libansnd's DSP
+program, and plays silence. Use a separate Dolphin user directory, with a GBA BIOS
 file in `<userdir>/GBA/gba_bios.bin` (a stand-in that just jumps to the
 cartridge at 0x08000000 is enough for homebrew; never a copied BIOS), then:
 

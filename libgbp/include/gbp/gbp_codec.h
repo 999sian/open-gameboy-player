@@ -44,7 +44,8 @@ void gbp_device_line32(uint8_t line[GBP_LINE], uint32_t value);
 bool gbp_chunk_is_frame_start(const uint8_t raw[GBP_VIDEO_CHUNK_SIZE]);
 
 /* Unpacks one raw chunk (240x4 bus words) into lines 4*index .. 4*index+3 of
- * a 240x160 frame of RGB555 pixels (red in bits 10-14, bit 15 clear). */
+ * a 240x160 frame of RGB555 pixels (red in bits 10-14, bit 15 clear). Fastest
+ * when frame is cached memory aligned to 32 bytes. */
 void gbp_chunk_unpack(uint16_t frame[GBP_HEIGHT * GBP_WIDTH], unsigned index,
                       const uint8_t raw[GBP_VIDEO_CHUNK_SIZE]);
 
@@ -73,7 +74,8 @@ bool gbp_assembler_push_checked(gbp_assembler_t *a, uint16_t frame[GBP_HEIGHT * 
 
 /* Copies a w x h area at (x, y) of a 240-wide RGB555 frame into a GX RGB5A3
  * texture (4x4 tiles), setting the opaque bit. x, y, w and h must be
- * multiples of 4. The caller flushes the data cache. GBI draws the texture
+ * multiples of 4. The caller flushes the data cache. Fastest when dst is
+ * cached memory aligned to 32 bytes. GBI draws the texture
  * as is (no swap). Set swap_rb for a pipeline that, like emgba's, expects
  * the GBA's BGR order and swaps red and blue back in TEV. */
 void gbp_tile_rgb5a3(uint16_t *dst, const uint16_t *frame,

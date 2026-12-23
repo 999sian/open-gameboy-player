@@ -65,7 +65,8 @@ static void apply_live(void)
 {
 	FrontendSetVFilter(settings.vfilter);
 	FrontendSetStrobe(settings.strobe && VideoRefreshRate() > 90.);
-	VideoSetBuffering(settings.video_buffers);
+	/* Locked pictures are finished just before a retrace: nothing to race. */
+	VideoSetBuffering(FrontendSetLock(settings.clock_lock) ? 1 : settings.video_buffers);
 	FrontendSetPoll(settings.poll);
 	OSDSetMode(settings.osd ? OSD_FPS : OSD_OFF);
 	OSDSetInputViewer(settings.input_viewer);

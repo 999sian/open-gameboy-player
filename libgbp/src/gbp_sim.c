@@ -14,6 +14,7 @@
 #include <gccore.h>
 #include <ogc/timesupp.h>
 #include "gbp/gbp_codec.h"
+#include "gbp/gbp_rumble.h"
 #include "gbp_sim.h"
 
 static struct {
@@ -27,13 +28,23 @@ static struct {
 	bool stretch;
 	int sx, sy;               /* the square */
 	uint32_t phase;           /* audio */
+	uint8_t seen;             /* GBP_SIMULATE == 3: the newest frames' keys, a bit each */
+	bool unlocked, word_ready;
+	uint8_t sio_step;
+	uint32_t word;            /* the reply */
 } sim = { .sx = 70, .sy = 60, .control = 0x90 };
+
+#ifndef GBP_SIM_PPM
+#define GBP_SIM_PPM 0
+#endif
 
 static uint64_t elapsed_us(void)
 {
 	if (!sim.start)
 		sim.start = gettime();
-	return ticks_to_microsecs(diff_ticks(sim.start, gettime()));
+	uint64_t us = ticks_to_microsecs(diff_ticks(sim.start, gettime()));
+	/* A clock that disagrees with the GameCube's, for the display lock. */
+	return us + (int64_t)us * GBP_SIM_PPM / 1000000;
 }
 
 static bool powered(void)
@@ -44,6 +55,14 @@ static bool powered(void)
 static uint16_t pixel(unsigned x, unsigned y, unsigned frame)
 {
 	unsigned px = x, py = y;
+#if GBP_SIMULATE == 3
+	/* For three seconds, blocks as bright as the Game Boy Player logo's. */
+	if (frame < 180) {
+		unsigned g = gbp_player_logo_block(x / 16, y / 16);
+		g = g / 16 + (x % 16 < g % 16);
+		return (uint16_t)(g << 10 | g << 5 | g);
+	}
+#endif
 #if GBP_SIMULATE == 2
 	if (!sim.stretch) {
 		if (x < GBP_GB_X || x >= GBP_GB_X + GBP_GB_WIDTH || y < GBP_GB_Y || y >= GBP_GB_Y + GBP_GB_HEIGHT)
@@ -81,6 +100,13 @@ static void video_chunk(uint8_t *buf)
 		if (pressed & (GBP_KEY_L | GBP_KEY_R))
 			sim.stretch = !sim.stretch;
 		sim.last_keys = sim.keys;
+#if GBP_SIMULATE == 3
+		/* All four directions in one frame of three, twice over. */
+		sim.seen = (uint8_t)(sim.seen << 1 | ((sim.keys & 0xF0) == 0xF0));
+		uint8_t s = sim.seen & 0x3F;
+		if (frame < 180 && (s == 0x09 || s == 0x12 || s == 0x24))
+			sim.unlocked = true;
+#endif
 	}
 
 	for (unsigned i = 0; i < GBP_CHUNK_PIXELS; i++) {
@@ -108,6 +134,32 @@ static void audio_block(uint8_t *buf)
 	sim.blocks++;
 }
 
+#if GBP_SIMULATE == 3
+/* The game's half of the rumble conversation, from GBATEK's table. The motor
+ * runs every other second. */
+static void sio_word(uint32_t word)
+{
+	static const uint32_t expect[] = {
+		0x0000494E, 0x0000494E, 0xB6B1494E, 0xB6B1544E, 0xABB1544E, 0xABB14E45,
+		0xB1BA4E45, 0xB1BA4F44, 0xB0BB4F44, 0xB0BB8002, 0x10000010, 0x20000013,
+	}, reply[] = {
+		0x494EB6B1, 0x494EB6B1, 0x544EB6B1, 0x544EABB1, 0x4E45ABB1, 0x4E45B1BA,
+		0x4F44B1BA, 0x4F44B0BB, 0x8000B0BB, 0x10000010, 0x20000013, 0x40000004,
+	};
+	if (!sim.unlocked)
+		return;
+	if (sim.sio_step == 12 && word == 0x30000003) {
+		sim.word = elapsed_us() / 1000000 & 1 ? 0x40000026 : 0x40000004;
+	} else if (sim.sio_step < 12 && word == expect[sim.sio_step]) {
+		sim.word = reply[sim.sio_step++];
+	} else {
+		sim.sio_step = word == expect[0];
+		sim.word = reply[0];
+	}
+	sim.word_ready = true;
+}
+#endif
+
 static uint16_t irq_status(void)
 {
 	uint16_t status = 0;
@@ -117,6 +169,8 @@ static uint16_t irq_status(void)
 		status |= GBP_IRQ_SLEEP;
 	if (sim.asleep)
 		return status;
+	if (sim.word_ready)
+		status |= GBP_IRQ_LINK_RX;
 
 	uint64_t us = elapsed_us();
 	uint64_t chunks = us * 2389 / 1000000, blocks = us * 4096 / 1000000;
@@ -147,6 +201,11 @@ void gbp_sim_read(uint32_t offset, uint8_t *buf, uint32_t len)
 			case GBP_IDX_CONTROL: gbp_encode8(line, control_read()); break;
 			case GBP_IDX_SIOCTL:  gbp_encode8(line, sim.sioctl); break;
 			case GBP_IDX_IRQ:     gbp_device_line16(line, irq_status()); break;
+			case GBP_IDX_SIODATA:
+				for (unsigned i = 0; i < GBP_LINE; i++)
+					line[i] = (uint8_t)(sim.word >> (24 - i / 2 % 4 * 8));
+				sim.word_ready = false;
+				break;
 			case GBP_IDX_VIDEO:   video_chunk(buf); return;
 			case GBP_IDX_AUDIO:   audio_block(buf); return;
 			default:              memset(line, 0, GBP_LINE);
@@ -190,6 +249,8 @@ void gbp_sim_write(uint32_t offset, const uint8_t *buf, uint32_t len)
 					sim.start = 0; /* power on: start from frame 0 */
 					sim.chunks = sim.blocks = 0;
 					sim.asleep = sim.sleep_pending = false;
+					sim.unlocked = sim.word_ready = false;
+					sim.sio_step = 0;
 				}
 				sim.control = v;
 				break;
@@ -197,6 +258,11 @@ void gbp_sim_write(uint32_t offset, const uint8_t *buf, uint32_t len)
 			case GBP_IDX_SIOCTL:
 				sim.sioctl = (uint8_t)(gbp_decode8(line) & 0x7F);
 				break;
+#if GBP_SIMULATE == 3
+			case GBP_IDX_SIODATA:
+				sio_word((uint32_t)line[0] << 24 | line[1] << 16 | line[2] << 8 | line[3]);
+				break;
+#endif
 			case GBP_IDX_KEYPAD: {
 				uint16_t k = line16(line);
 				/* The wake combination: L+R+Select, then L+R. */

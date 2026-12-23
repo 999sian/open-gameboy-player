@@ -206,8 +206,7 @@
 #define GBP_FRAME_HZ             (16777216.0 / 280896.0)
 
 /* ---- Link tunnel protocol words (GBA side) [confirmed] ----------------
- * Not driven by libgbp yet; kept for an application that implements the
- * rumble protocol or multiboot over gbp_link_send(). */
+ * The rumble words are gbp_rumble.c's. */
 #define GBP_RUMBLE_POLL          0x30000003u
 #define GBP_RUMBLE_REPLY_STOP    0x40000004u
 #define GBP_RUMBLE_REPLY_ON      0x40000026u

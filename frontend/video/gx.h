@@ -79,6 +79,9 @@ static inline uint16_t GXCast1f32u16(float inval)
 	return outval;
 }
 
+/* The EFB is 640 pixels wide; wider passes are drawn and copied in strips. */
+#define GX_STRIP_WIDTH 640
+
 void GXInit(void);
 void *GXAllocBuffer(uint32_t size);
 bool GXAllocSurface(gx_surface_t *surface, uint16_t width, uint16_t height, uint8_t format, uint8_t planes);
@@ -104,6 +107,7 @@ void GXPlanarApplyScale2xEx(gx_surface_t *dst, gx_surface_t *src, gx_surface_t *
 void GXPlanarApplyScale2x(gx_surface_t *dst, gx_surface_t *src, bool blend);
 void GXPlanarApplyEagle2x(gx_surface_t *dst, gx_surface_t *src);
 void GXPlanarApplyScan2x(gx_surface_t *dst, gx_surface_t *src, bool field);
+void GXPlanarApplyScale3x(gx_surface_t *dst, gx_surface_t *src);
 void GXPlanarAllocState(void);
 
 void GXPrescaleApply(gx_surface_t *dst, gx_surface_t *src);
@@ -113,6 +117,8 @@ void GXPrescaleApplyBlend(gx_surface_t *dst, gx_surface_t **src, uint8_t *alpha,
 void GXPrescaleApplyBlendDither(gx_surface_t *dst, gx_surface_t **src, uint8_t *alpha, uint32_t count);
 void GXPrescaleApplyBlendDitherFast(gx_surface_t *dst, gx_surface_t **src, uint8_t *alpha, uint32_t count);
 void GXPrescaleAllocState(void);
+/* The most times a (filtered) picture this size can be enlarged. */
+unsigned GXPrescaleMax(uint16_t width, uint16_t height);
 rect_t GXPrescaleGetRect(uint16_t width, uint16_t height);
 
 void GXPreviewDrawRect(GXTexObj texobj[3], rect_t dst_rect, rect_t src_rect);

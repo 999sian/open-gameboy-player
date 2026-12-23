@@ -28,7 +28,7 @@ EXTRA_CFLAGS ?=
 CFLAGS    = -g $(OPT) -std=gnu11 -D_GNU_SOURCE -Wall -Wno-multichar -Wno-missing-braces \
             $(MACHDEP) $(INCLUDE) $(EXTRA_CFLAGS)
 LDFLAGS   = -g $(OPT) $(MACHDEP) -Wl,-Map,$(notdir $@).map
-LIBS     := -lgbp -lgcfrontend -lfat -ldvm -lasnd -logc -lm
+LIBS     := -lgbp -lgcfrontend -lfat -ldvm -lansnd -logc -lm
 
 ifneq ($(BUILD),$(notdir $(CURDIR)))
 #---------------------------------------------------------------------------------
@@ -38,7 +38,7 @@ export DEPSDIR  := $(CURDIR)/$(BUILD)
 export LD       := $(CC)
 export OFILES   := $(foreach dir,$(SOURCES),$(patsubst %.c,%.o,$(notdir $(wildcard $(dir)/*.c))))
 export INCLUDE  := $(foreach dir,$(SOURCES),-I$(CURDIR)/$(dir)) -I$(LIBGBP)/include \
-                   $(foreach dir,video input ui settings gba,-I$(GCF)/$(dir)) -I$(LIBOGC_INC) \
+                   $(foreach dir,video input ui settings audio gba,-I$(GCF)/$(dir)) -I$(LIBOGC_INC) \
                    $(foreach dir,$(PORTLIBS),-I$(dir)/include)
 export LIBPATHS := -L$(LIBGBP)/lib -L$(CURDIR)/$(BUILD)/gcfrontend -L$(LIBOGC_LIB) $(foreach dir,$(PORTLIBS),-L$(dir)/lib)
 export OPT EXTRA_CFLAGS LIBGBP

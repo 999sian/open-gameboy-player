@@ -141,7 +141,7 @@ const char *const table_socd_names[]  = { "Off (both reach the game)", "Neutral 
 _Static_assert(N(table_socd_tokens) == SOCD_COUNT, "socd");
 
 const char *const table_audio_buffer_tokens[] = { "normal", "low" };
-const char *const table_audio_buffer_names[]  = { "Normal", "Low (at most 48 ms)" };
+const char *const table_audio_buffer_names[]  = { "Normal", "Low" };
 _Static_assert(N(table_audio_buffer_tokens) == AUDIOBUF_COUNT, "audio buffer");
 
 const char *const table_reset_hold_tokens[] = { "off", "63", "73" };

@@ -302,7 +302,7 @@ void GXPreviewAllocState(void)
 	GX_SetZMode(GX_FALSE, GX_ALWAYS, GX_FALSE);
 	GX_SetZCompLoc(GX_FALSE);
 
-	if (state.scaler > SCALER_BILINEAR) {
+	if (state.scaler == SCALER_AREA || state.scaler == SCALER_BOX) {
 		GX_SetNumChans(0);
 		GX_SetNumTexGens(2);
 		GX_SetNumIndStages(1);
@@ -402,7 +402,7 @@ void GXPreviewAllocState(void)
 	GX_SetZMode(GX_FALSE, GX_ALWAYS, GX_FALSE);
 	GX_SetZCompLoc(GX_FALSE);
 
-	if (state.scaler > SCALER_BILINEAR) {
+	if (state.scaler == SCALER_AREA || state.scaler == SCALER_BOX) {
 		GX_SetNumChans(0);
 		GX_SetNumTexGens(2);
 		GX_SetNumIndStages(1);

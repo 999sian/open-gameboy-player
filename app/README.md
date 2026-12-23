@@ -39,9 +39,10 @@ when it takes effect. The .cli import is under More.
 | Scan mode, Refresh rate, 54 MHz clock, Double width, Aspect ratio | as SameBoy GC (scan mode and aspect *Auto*: 480p and 16:9 when Swiss or the console was showing 480p, else 480i and 4:3); the default refresh is the GBA's own 59.73 Hz. Next launch |
 | Strobe (BFI) | black frame insertion, in 120 Hz modes |
 | Video buffering | GBI's `--delay-video`: 0 copies into the framebuffer on show (lowest latency, may tear), 1 (default) shows the picture at the next retrace, 2 queues one more |
+| Lock to Game Boy Player | off by default. The display follows the Game Boy Player's own clock, by adding or leaving out one blank line now and then, so every picture is shown exactly once and a few milliseconds after it arrives. Without it the two clocks drift apart, and pictures wait up to a whole refresh longer. Needs the 59.73 Hz refresh rate; uses one buffer and no interpolation. Some TVs and scalers may not accept the changing line count: turn it off if the picture drops out |
 | Copy filter | the EFB copy's vertical filter (GBI's `--vfilter`/`--gamma`): Auto, Pass-through, 2:1, Deflicker, Scanlines, Hybrid. Scanlines and Hybrid copy the odd lines separately; Dolphin can't, so there they fall back to one copy |
 | Blend (LCD trail) | GBI SR's `--blend`: each picture over the last by 0.75, 0.5 or 0.25 |
-| Screen size, Filter, Scaler, Dither | as SameBoy GC (emgba) |
+| Screen size, Filter, Scaler, Dither | as SameBoy GC (emgba), plus the Scale3x filter (pixel-art upscaling to exactly 480 lines) and the Sharp bilinear scaler (whole-pixel enlargement up to 3x, then a thin blended edge, so sizes such as 2.5x look even) |
 | Interpolation | temporal interpolation in the manner of Game Boy Interface's Standard Edition: each picture blends the frames that arrived during the last display interval, by arrival time, in linear light. Off shows the newest frame |
 | Colour profile | emgba's colour profiles: None (sRGB), Gambatte, Game Boy Advance, GBA SP, Game Boy Color, Game Boy Interface, HiColour, higan, Nintendo DS, Palm, PSP |
 | Game Boy crop | in GB mode, show only the 160x144 Game Boy picture. Auto does so unless the GBA is stretching it; Black lines only (GBI HF's crop-auto) drops just the black lines above and below, 240x144 |
@@ -50,11 +51,24 @@ when it takes effect. The .cli import is under More.
 | Sound | stereo or mono |
 | Sound decoder | the PWM averaging window: Auto (512 GBA cycles in GBA mode, 256 in GB mode), 256 or 512 |
 | Swap left/right | swaps the two PWM streams, in case they turn out to be the other way round |
-| Sound buffer | Normal uses a 20 ms minimum batch and Low uses 12 ms. Playback starts or restarts after two batches. Low limits the capture backlog to about 48 ms. |
+| Sound buffer | how much sound is held ready before playback starts: 32 ms (Normal) or 16 ms (Low). The DSP's own queue adds up to 16 ms, and a backlog 24 ms over the amount is dropped |
 | L/R in GB mode | Off (the default: the Game Boy picture stays 1:1) or On, which lets the GBA's own L/R stretch toggle work |
+| Rumble | On (the default) or Off. For GBA games made with Game Boy Player rumble (Pokémon Pinball: Ruby & Sapphire, Super Mario Advance 4, Mario & Luigi and others). They show the Game Boy Player logo when they start; from then on, the GameCube pad used last shakes when the game asks. Holding a direction during the logo leaves it off. Not yet tried on real hardware |
 | Opposite directions | Neutral cancels Left+Right and Up+Down coming from different sources (GBI SR's relaxed rule); one D-pad reporting both passes through |
 | Controller polling | GBI's `--poll`: Auto, once a field, 1000 … 100 Hz |
 | Reset hold | GBI's `--delay-reset`: after Reset the GBA stays off for 63 or 73 frames, and until Reset is let go |
+
+### Settings for one game
+
+**Game** in the in-game menu (X) gives a game its own settings. Choose *New game...* and
+name it once; after that, pick it from the list when you change cartridges, because the
+program can't tell which cartridge is in. The choice is kept until you change it, and
+*None* goes back to the normal settings.
+
+A game has its own LCD match, scale, screen size, filter, scaler, dither, interpolation,
+blend, colour profile, Game Boy crop, L/R in GB mode and opposite directions. Everything
+else is about the TV or the console and stays shared. The files are
+`apps/open-gameboy-player/games/<name>.ini`; delete one on a computer to forget a game.
 
 The menu shows frame rate, audio rate, interrupts per second (or polling
 passes when no interrupts arrived) and CONTROL before power-on and now.

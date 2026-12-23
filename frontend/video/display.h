@@ -33,8 +33,8 @@ enum { SWITCH_AUTO, SWITCH_OFF, SWITCH_ON, SWITCH_COUNT }; /* = video.h's video_
 enum { ASPECT_4_3, ASPECT_16_9, ASPECT_AUTO, ASPECT_COUNT };
 
 #define DISPLAY_SCREEN_COUNT 4  /* state.h SM_* */
-#define DISPLAY_FILTER_COUNT 9  /* state.h FILTER_* up to SCAN2X (NORMAL2X has no implementation) */
-#define DISPLAY_SCALER_COUNT 4  /* SCALER_* */
+#define DISPLAY_FILTER_COUNT 10 /* state.h FILTER_* up to SCALE3X (NORMAL2X has no implementation) */
+#define DISPLAY_SCALER_COUNT 5  /* SCALER_* */
 #define DISPLAY_DITHER_COUNT 7  /* DITHER_* */
 
 /* settings.ini tokens and menu names, indexed by the enums above. */

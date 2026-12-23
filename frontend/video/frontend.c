@@ -30,10 +30,12 @@
 #include <ogc/machine/processor.h>
 #include <ogc/lwp_watchdog.h>
 #include "frontend.h"
+#include "display.h"
 #include "gx.h"
 #include "state.h"
 #include "util.h"
 #include "video.h"
+#include "vi_lock.h"
 #include "vi_rice.h"
 #include "tables.h"
 #include <string.h>
@@ -87,6 +89,74 @@ static volatile uint64_t flip_time, flip_delta;
 
 static sem_t semaphore[2] = { LWP_SEM_NULL, LWP_SEM_NULL };
 
+/*
+ * The display lock: vi_lock.c keeps each source frame arriving a few
+ * milliseconds before a retrace. While it holds, drawing starts when the
+ * frame arrives instead of at the retrace after, and the picture is ready for
+ * that same retrace: nearly a whole refresh sooner.
+ */
+static vi_lock_t vi_lock;
+static bool lock_on;
+static volatile uint64_t frame_arrival; /* the newest frame's */
+static volatile uint32_t frame_retrace; /* the retrace count when it came */
+static uint64_t draw_arrival;           /* the one being drawn, 0 if not locked */
+
+static int lock_trim(void)
+{
+	return ViLockRetrace(&vi_lock, gettime(), frame_arrival);
+}
+
+bool FrontendLockAvailable(void)
+{
+	double ratio = VideoRefreshRate() / source_rate;
+	return VideoLineTicks() && ratio > .998 && ratio < 1.002;
+}
+
+bool FrontendSetLock(bool on)
+{
+	on = on && FrontendLockAvailable();
+	if (on == lock_on)
+		return on;
+	uint32_t level;
+	_CPU_ISR_Disable(level);
+	if (on)
+		ViLockInit(&vi_lock, (int32_t)(secs_to_ticks(1) / source_rate), VideoLineTicks(), millisecs_to_ticks(1));
+	lock_on = VideoSetTrimCallback(on ? lock_trim : NULL);
+	vi_lock.locked = false;
+	_CPU_ISR_Restore(level);
+	return lock_on;
+}
+
+bool FrontendLocked(void)
+{
+	return lock_on && vi_lock.locked;
+}
+
+void FrontendLockStatus(char *out, unsigned size)
+{
+	if (!lock_on)
+		snprintf(out, size, "Lock off");
+	else if (!vi_lock.locked)
+		snprintf(out, size, "Lock waiting");
+	else
+		snprintf(out, size, "Lock %+dus lead %u.%ums %u",
+			(int)((int64_t)vi_lock.error * 1000 / vi_lock.ms),
+			(unsigned)(vi_lock.lead / vi_lock.ms), (unsigned)(vi_lock.lead * 10LL / vi_lock.ms % 10),
+			(unsigned)vi_lock.trims);
+}
+
+void FrontendFrameArrived(uint64_t time)
+{
+	uint32_t level;
+	_CPU_ISR_Disable(level);
+	frame_arrival = time;
+	frame_retrace = VIDEO_GetRetraceCount();
+	bool release = lock_on && vi_lock.locked;
+	_CPU_ISR_Restore(level);
+	if (release)
+		LWP_SemPost(semaphore[0]);
+}
+
 static void vsync_cb(uint32_t retrace)
 {
 	/* 120 Hz modes draw every other retrace. */
@@ -95,7 +165,9 @@ static void vsync_cb(uint32_t retrace)
 		if (flip_time)
 			flip_delta = diff_ticks(flip_time, now);
 		flip_time = now;
-		LWP_SemPost(semaphore[0]);
+		/* Locked, the frame's arrival starts the draw, unless none came. */
+		if (!FrontendLocked() || retrace - frame_retrace > 2)
+			LWP_SemPost(semaphore[0]);
 	}
 
 	/* Strobe (GBI notes 07 section 6): black out every other field. The
@@ -140,6 +212,8 @@ double FrontendSourceRate(void)
 static void drawsync_cb(uint16_t token)
 {
 	VideoPresentFramebuffer(token);
+	if (draw_arrival)
+		ViLockDrawn(&vi_lock, (int64_t)(gettime() - draw_arrival));
 	LWP_SemPost(semaphore[1]);
 }
 
@@ -327,6 +401,8 @@ static size_t free_memory(void)
 	return (size_t)((uint8_t *)SYS_GetArena1Hi() - (uint8_t *)SYS_GetArena1Lo()) + mallinfo().fordblks;
 }
 
+#define PRELOAD_MAX 0x38000 /* 512x448: the Super Game Boy's border at 2x */
+
 /* Leave room for gameplay allocations even when an extra slot would fit. */
 static bool alloc_planar(gx_surface_t *planar, unsigned w, unsigned h, bool extra)
 {
@@ -340,21 +416,35 @@ static bool alloc_planar(gx_surface_t *planar, unsigned w, unsigned h, bool extr
 	}
 	if (!GXAllocSurface(planar, w, h, GX_TF_CI8, 3))
 		return false;
-	if (planar->size * 3 > 0x40000)
-		GXPreloadSurfacev(planar, (uint32_t[]){0x00000, 0x00000, 0x00000}, NULL, 3);
-	else GXPreloadSurface(planar, 0x00000, 0x00000, 3);
-	if (!planar->region) {
-		GXFreeSurface(planar);
-		return false;
+	/* A larger plane would run into the source's place and the texture caches
+	 * the dithering uses: gx_prescale.c reads it through a cache instead. */
+	if (planar->size <= PRELOAD_MAX) {
+		if (planar->size * 3 > 0x40000)
+			GXPreloadSurfacev(planar, (uint32_t[]){0x00000, 0x00000, 0x00000}, NULL, 3);
+		else GXPreloadSurface(planar, 0x00000, 0x00000, 3);
+		if (!planar->region) {
+			GXFreeSurface(planar);
+			return false;
+		}
 	}
 	GXSetSurfaceFilt(planar, GX_NEAR);
 	return true;
+}
+
+/* The filter to use for a source. Three times a picture larger than the
+ * GBA's (the Super Game Boy's border) is taller than the EFB: Scale2x then. */
+static int source_filter(unsigned width, unsigned height)
+{
+	if (state.filter == FILTER_SCALE3X && (width > 240 || height > 160))
+		return FILTER_SCALE2X;
+	return state.filter;
 }
 
 void *FrontendAllocSource(unsigned width, unsigned height)
 {
 	src_width  = width;
 	src_height = height;
+	state.scale = DisplayFilterScale(source_filter(width, height));
 
 	ring_size = 1;
 	GXAllocSurface(&convert_surface, width, height, GX_TF_RGB5A3, 1);
@@ -382,9 +472,11 @@ void *FrontendAllocSource(unsigned width, unsigned height)
 	if (!alloc_planar(&planar_ring[0], width * state.scale, height * state.scale, false))
 		goto fail;
 
-	if (state.filter_prescale)
-		GXAllocSurface(&prescale_surface, width * 4, height * MIN(rmode.xfbHeight * 4 / rmode.viHeight, 4), GX_TF_I8, 3);
-	else GXAllocSurface(&prescale_surface, width * state.scale, height * state.scale, GX_TF_I8, 3);
+	/* Sharp bilinear: enlarged by whole pixels first, so that the linear
+	 * filter only softens the last fraction. */
+	state.filter_prescale = state.scaler == SCALER_SHARP;
+	unsigned enlarge = state.filter_prescale ? GXPrescaleMax(width * state.scale, height * state.scale) : 1;
+	GXAllocSurface(&prescale_surface, width * state.scale * enlarge, height * state.scale * enlarge, GX_TF_I8, 3);
 	if (!prescale_surface.buf)
 		goto fail;
 	GXSetSurfaceFilt(&prescale_surface, state.scaler == SCALER_NEAREST ? GX_NEAR : GX_LINEAR);
@@ -417,6 +509,11 @@ void FrontendDrawStart(void)
 		LWP_SemWait(semaphore[0]);
 	LWP_SemWait(semaphore[1]);
 
+	uint32_t level;
+	_CPU_ISR_Disable(level);
+	draw_arrival = FrontendLocked() ? frame_arrival : 0;
+	_CPU_ISR_Restore(level);
+
 	state.retrace = VIDEO_GetRetraceCount();
 	state.field   = rmode.field_rendering ? VideoGetNextField() : VI_FRAME;
 
@@ -432,6 +529,9 @@ void FrontendDrawStart(void)
 
 static void set_rects(void)
 {
+	/* The program sets the scale of the filter it asked for. */
+	state.scale = DisplayFilterScale(source_filter(src_width, src_height));
+
 	rect_t planar_src   = {0, 0, src_width, src_height};
 	rect_t prescale_src = {0, 0, planar_src.w * state.scale, planar_src.h * state.scale};
 	rect_t prescale_dst = GXPrescaleGetRect(prescale_src.w, prescale_src.h);
@@ -489,7 +589,7 @@ void FrontendFilterFrame(unsigned slot)
 		GX_InitTexObjData(&convert_surface.obj[0], convert_buf[slot % ring_size]);
 	convert_surface.dirty = true;
 
-	switch (state.filter) {
+	switch (source_filter(src_width, src_height)) {
 		case FILTER_BLEND:
 			GXPlanarApplyBlend(planar, &convert_surface);
 			break;
@@ -515,6 +615,9 @@ void FrontendFilterFrame(unsigned slot)
 			break;
 		case FILTER_SCAN2X:
 			GXPlanarApplyScan2x(planar, &convert_surface, false);
+			break;
+		case FILTER_SCALE3X:
+			GXPlanarApplyScale3x(planar, &convert_surface);
 			break;
 		default:
 			GXPlanarApply(planar, &convert_surface);
@@ -682,6 +785,8 @@ void FrontendDrawEnd(void)
 		cpu_frame = false;
 		DCFlushRange(VideoFramebufferCached(cpu_index), rmode.fbWidth * rmode.xfbHeight * 2);
 		VideoPresentFramebuffer(cpu_index);
+		if (draw_arrival)
+			ViLockDrawn(&vi_lock, (int64_t)(gettime() - draw_arrival));
 		LWP_SemPost(semaphore[1]);
 		return;
 	}

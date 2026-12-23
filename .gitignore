@@ -7,3 +7,4 @@ lib/
 frontend/tests/settings_test
 frontend/tests/menu_test
 frontend/tests/trigger_test
+frontend/tests/vi_lock_test

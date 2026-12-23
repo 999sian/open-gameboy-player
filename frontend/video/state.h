@@ -46,6 +46,7 @@ typedef struct {
 		FILTER_SCALE2X,
 		FILTER_EAGLE2X,
 		FILTER_SCAN2X,
+		FILTER_SCALE3X,
 		FILTER_NORMAL2X,
 		FILTER_MAX
 	} filter;
@@ -69,6 +70,7 @@ typedef struct {
 		SCALER_BILINEAR,
 		SCALER_AREA,
 		SCALER_BOX,
+		SCALER_SHARP,
 		SCALER_MAX
 	} scaler;
 

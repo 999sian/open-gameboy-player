@@ -123,6 +123,9 @@ int main(int argc, char **argv)
 			SessionUpdate(k.power_hold ? 0 : k.keys & ~suppress);
 		}
 
+		/* No shaking behind the menu. */
+		KeysRumble(UIActive() ? GBP_MOTOR_STOP : SessionMotor());
+
 		PresentBegin();
 		/* UIDrawBegin draws directly into CPU frames, including in High-Fidelity. */
 		SessionDraw(false);

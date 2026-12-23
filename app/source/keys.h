@@ -13,6 +13,7 @@
 
 #include <stdbool.h>
 #include <stdint.h>
+#include <gbp/gbp_rumble.h>
 
 typedef struct {
 	uint16_t keys;   /* GBA key mask for the Game Boy Player */
@@ -23,5 +24,7 @@ typedef struct {
 
 /* Reads the controllers (calls InputRead). */
 keys_t KeysPoll(bool menu_active);
+/* Sets the motor of the GameCube pad used last. */
+void KeysRumble(gbp_motor_t motor);
 
 #endif /* OGBP_KEYS_H */

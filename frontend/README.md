@@ -12,7 +12,7 @@ make            # lib/libgcfrontend.a (needs devkitPPC, libogc2, and devkitARM f
 make -C tests   # host tests of settings/ (tables, presets, the .cli importer, SOCD, reset hold)
 ```
 
-A program adds `-I` for `video/`, `input/`, `ui/`, `settings/` and `gba/`,
+A program adds `-I` for `video/`, `input/`, `ui/`, `settings/`, `audio/` and `gba/`,
 and links `-lgcfrontend` before `-logc`. Both programs build the library
 into their own build directory with their own flags (see the top of the
 `Makefile`): `GCF_OPT` passes SameBoy GC's `-flto` flags through, so the
@@ -30,6 +30,7 @@ library inlines into the emulator as the files did before they moved, and
 | `video/profile.h` | emgba's / GBI's colour profiles and rendering intents (`ProfileSet`, `ProfileCommit`) |
 | `video/osd.h` | On-screen display: messages, a status line, a corner tag, a frame-rate / speed readout (`OSDFrameRun` per source frame), a program-supplied info line, the input viewer (`OSDSetInput`, GBA KEYPAD bits) and the frame counter |
 | `video/state.h`, `gx.h` | emgba's renderer state and GX passes (filters, scalers, dithering) |
+| `audio/gcaudio.h` | Sound output: 16-bit stereo at any rate, through ARAM to the DSP, which resamples it (libansnd). It holds the buffer at a target by trimming the rate, and counts gaps. It uses internal ARAM from 16 KB to 128 KB. Link `-lansnd` |
 | `input/input.h` | emgba's controller reading: GameCube pads, WaveBird, wheels, bongos, N64 pads |
 | `input/gba.h` | A GBA on the link cable as a controller: multiboots `gba/` and reads its keys (`GBAInit`, `GBAKeys`) |
 | `ui/ui_draw.h`, `ui/menu.h`, `ui/ui_input.h` | The menus: an 8x16 font and rectangles in the overlay list, a scrolling text list with sections and values, and menu navigation from every controller with key repeat |

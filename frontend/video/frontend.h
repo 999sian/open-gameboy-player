@@ -70,6 +70,20 @@ double FrontendSourceRate(void);
 /* The time base (gettime) of the last flip and the interval before it. */
 void FrontendFlipTime(uint64_t *time, uint64_t *delta);
 
+/*
+ * The display lock, for a source with its own clock (the Game Boy Player):
+ * the display's timing follows the source's frames, a line at a time, and
+ * drawing starts when a frame arrives. Needs a mode at the source's rate
+ * (Available). FrontendFrameArrived is called from any thread as each frame
+ * completes, once it can be drawn; time is gettime()'s. Buffering must be 1.
+ */
+bool FrontendLockAvailable(void);
+bool FrontendSetLock(bool on);
+bool FrontendLocked(void);
+void FrontendFrameArrived(uint64_t time);
+/* For a status line: the error, how early frames arrive, lines changed. */
+void FrontendLockStatus(char *out, unsigned size);
+
 /* Black frame insertion: blanks every other retrace (120 Hz modes). */
 void FrontendSetStrobe(bool on);
 

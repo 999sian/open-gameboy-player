@@ -19,6 +19,7 @@
 #include "socd.h"
 #include "reset_hold.h"
 #include "help.h"
+#include "game.h"
 #include "display_auto.h"
 
 static unsigned checks, failures;
@@ -34,7 +35,7 @@ static const char *const timing_t[] = {
 	"auto", "gb", "gb-ntsc-line", "tv", "ntsc", "pal-60", "pal", "pal-m", "ntsc-50", "hd-gb", "hd60", "hd50", "hd48"
 };
 static const char *const switch_t[] = { "auto", "off", "on" };
-static const char *const scaler_t[] = { "nearest", "bilinear", "area", "box" };
+static const char *const scaler_t[] = { "nearest", "bilinear", "area", "box", "sharp" };
 static const char *const dither_t[] = { "none", "threshold", "bayer8x8", "bayer4x4", "bayer2x2", "cluster8x8", "cluster4x4" };
 static const char *const crop_t[] = { "auto", "off", "on", "lines" };
 static const char *const offx_t[] = { "-4", "-2", "0", "2", "4" };
@@ -66,7 +67,7 @@ static option_t opts[] = {
 	OPT("colourspace", colourspace, CSPACE_COUNT, table_colourspace_tokens),
 	OPT("chroma_location", chroma, CHROMA_COUNT, table_chroma_tokens),
 	OPT("colour_output", colour_output, COUT_COUNT, table_colour_output_tokens),
-	OPT("scaler", scaler, 4, scaler_t),
+	OPT("scaler", scaler, 5, scaler_t),
 	OPT("dither", dither, 7, dither_t),
 	OPT("gb_crop", gb_crop, 4, crop_t),
 	OPT("gb_lr", gb_lr, 2, table_onoff_tokens),
@@ -419,6 +420,61 @@ static void test_display_auto(void)
 	CHECK(!strcmp(display_aspect_tokens[ASPECT_AUTO], "auto"));
 }
 
+static void test_game(void)
+{
+	static const char *const keys[] = { "scaler", "colour_profile", "not_here", "socd", NULL };
+	unsigned n = sizeof opts / sizeof opts[0];
+	char before[2048], text[2048], small[16];
+	int len = OptionsFormat(opts, n, before, sizeof before);
+	int normal_scaler = scaler, normal_poll = poll, normal_socd = socd;
+
+	GameInit(opts, n, keys);
+	CHECK(!GameActive());
+	CHECK(GameHas(OptionsFind(opts, n, "scaler")) && !GameHas(OptionsFind(opts, n, "poll")) && !GameHas(NULL));
+	GameClose(); /* nothing open: no change */
+	CHECK(GameFormatNormal(text, sizeof text) == len && !strcmp(text, before));
+
+	GameOpen();
+	CHECK(GameActive());
+	CHECK(GameSet("scaler", normal_scaler == 4 ? "nearest" : "sharp"));
+	CHECK(!GameSet("poll", table_poll_tokens[0]) && poll == normal_poll);
+	CHECK(!GameSet("nonsense", "1") && !GameSet("scaler", "nonsense") && scaler != normal_scaler);
+	socd = !normal_socd; /* changed in the menu */
+	CHECK(GameFormatNormal(text, sizeof text) == len && !strcmp(text, before));
+	CHECK(GameFormat(text, sizeof text) == (int)strlen(text));
+	CHECK(strstr(text, normal_scaler == 4 ? "scaler = nearest\n" : "scaler = sharp\n") && !strstr(text, "poll"));
+	CHECK(GameFormat(small, sizeof small) == (int)strlen(text) && strlen(small) < sizeof small);
+	CHECK(GameFormat(NULL, 0) == (int)strlen(text));
+
+	/* A shared setting changed while a game is open stays changed. */
+	poll = !normal_poll;
+	GameOpen(); /* another game: starts from the normal values */
+	CHECK(scaler == normal_scaler && socd == normal_socd && poll == !normal_poll);
+	scaler = !normal_scaler;
+	GameClose();
+	CHECK(scaler == normal_scaler && socd == normal_socd && poll == !normal_poll && !GameActive());
+	poll = normal_poll;
+
+	CHECK(GameNameValid("TETRIS DX") && GameNameValid("a-1") && GameNameValid("ABCDEFGHIJKLMNOPQRSTUVWX"));
+	CHECK(!GameNameValid("") && !GameNameValid(" A") && !GameNameValid("A ") && !GameNameValid("../A"));
+	CHECK(!GameNameValid("A.B") && !GameNameValid("ABCDEFGHIJKLMNOPQRSTUVWXY"));
+
+	char name[GAME_NAME_MAX + 1] = "";
+	GameNameStep(name, 0, 1);
+	CHECK(!strcmp(name, "A"));
+	GameNameStep(name, 1, -1);
+	CHECK(!strcmp(name, "A-"));
+	GameNameStep(name, 1, 1);
+	CHECK(!strcmp(name, "A "));
+	GameNameStep(name, 5, 1); /* past the end */
+	CHECK(!strcmp(name, "A "));
+	GameNameTrim(name);
+	CHECK(!strcmp(name, "A"));
+	for (unsigned i = 0; i < GAME_NAME_MAX + 4; i++)
+		GameNameStep(name, i, 1);
+	CHECK(strlen(name) == GAME_NAME_MAX);
+}
+
 int main(void)
 {
 	test_presets();
@@ -428,6 +484,7 @@ int main(void)
 	test_socd();
 	test_reset_hold();
 	test_tables();
+	test_game();
 	printf("libgcfrontend settings: %u checks, %u failures\n", checks, failures);
 	return failures != 0;
 }

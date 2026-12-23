@@ -25,6 +25,7 @@ const options_help_t options_help[] = {
 	{ "size2x",            "Twice the pixels per line. Use with the 54 MHz clock." },
 	{ "aspect",            "TV shape. Auto: 16:9 with 480p or HD, else 4:3." },
 	{ "strobe",            "Black frames between pictures for clearer motion (120 Hz)." },
+	{ "clock_lock",        "Less lag and no drift. Turn off if the TV loses the picture." },
 	{ "video_buffers",     "Fewer buffers: less lag. More: smoother if frames run late." },
 	{ "vfilter",           "Softens the picture between lines when it is copied out." },
 	{ "colourspace",       "How colours are encoded. Leave on the default unless told." },
@@ -33,7 +34,7 @@ const options_help_t options_help[] = {
 
 	/* Picture */
 	{ "screen",            "How big the picture is: Normal, Full or Stretched to the screen." },
-	{ "filter",            "Smoothing or pixel-art upscaling (Scale2x, Eagle) for the picture." },
+	{ "filter",            "Smoothing or pixel-art upscaling (Scale2x, Scale3x, Eagle)." },
 	{ "scaler",            "How the picture is scaled up to the screen." },
 	{ "dither",            "Hides colour banding from the GameCube's 6-bit output." },
 	{ "interpolation",     "Blends frames so motion is smooth when rates don't match." },

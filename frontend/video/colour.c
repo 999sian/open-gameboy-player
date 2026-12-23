@@ -223,6 +223,37 @@ bool ColourCPU(void)
 static unsigned geo_w, geo_h, geo_fbw, geo_xfbh, geo_scaled;
 static unsigned pic_x, pic_w, pic_y, pic_h, line_scale;
 static uint16_t *src_x;   /* source column of each XFB pixel of the picture */
+/* The same, as steps from one XFB pixel pair to the next: two bits a pair,
+ * from the top, 16 pairs a word. The first: take the next source pixel. The
+ * second: the pair is half the last one, half that new one. NULL if the
+ * picture is less than two XFB pixels per source pixel wide. */
+static uint32_t *steps;
+
+static void plan_steps(void)
+{
+	unsigned pairs = pic_w / 2;
+	steps = calloc(pairs / 16 + 1, sizeof *steps);
+	if (!steps)
+		return;
+	int last = -1;
+	for (unsigned j = 0; j < pairs; j++) {
+		int a = src_x[2 * j], b = src_x[2 * j + 1];
+		uint32_t s;
+		if (a == last && b == last)
+			s = 0;
+		else if (a == last + 1 && b == a)
+			s = 2;
+		else if (j && a == last && b == last + 1)
+			s = 3;
+		else {
+			free(steps);
+			steps = NULL;
+			return;
+		}
+		steps[j / 16] |= s << (30 - j % 16 * 2);
+		last = b;
+	}
+}
 
 static bool layout(unsigned w, unsigned h)
 {
@@ -231,7 +262,9 @@ static bool layout(unsigned w, unsigned h)
 		return true;
 
 	free(src_x);
+	free(steps);
 	src_x = NULL;
+	steps = NULL;
 	geo_w = w; geo_h = h; geo_fbw = fbw; geo_xfbh = xfbh; geo_scaled = state.scaled;
 
 	/* XFB pixels per line for square pixels on screen (screen and
@@ -261,6 +294,7 @@ static bool layout(unsigned w, unsigned h)
 		return false;
 	for (unsigned x = 0; x < pw; x++)
 		src_x[x] = x * w / pw;
+	plan_steps();
 	return true;
 }
 
@@ -269,47 +303,209 @@ static inline unsigned pixel(const uint8_t *row, unsigned bpp, unsigned x)
 	return (bpp == 4 ? ((const uint32_t *)row)[x] : ((const uint16_t *)row)[x]) & 0x7FFF;
 }
 
-/* One picture line: pic_w / 2 words from a source row. */
+/* The word for a pair of two source pixels: a's luma, then b's. */
+static inline uint32_t mix(uint32_t a, uint32_t b, int siting)
+{
+	if (siting == CHROMA_LEFT)
+		return (a & 0xFFFF00FF) | (b & 0x0000FF00);
+	if (siting == CHROMA_RIGHT)
+		return (b & 0x00FFFFFF) | (a & 0xFF000000);
+	/* Both chroma bytes' averages at once, rounded up. */
+	uint32_t c = (a | b) - (((a ^ b) & 0x00FE00FE) >> 1);
+	return (a & 0xFF000000) | (b & 0x0000FF00) | (c & 0x00FF00FF);
+}
+
+/* Any width: looks each XFB pixel up. */
+static void write_any(uint32_t *out, const uint8_t *row, unsigned bpp)
+{
+	for (unsigned j = 0; j < pic_w / 2; j++) {
+		uint32_t a = lut[pixel(row, bpp, src_x[2 * j])], b = lut[pixel(row, bpp, src_x[2 * j + 1])];
+		out[j] = mix(a, b, chroma);
+	}
+}
+
+/* By steps: each source pixel is read and looked up once. */
+static void write_steps(uint32_t *out, const uint8_t *row, unsigned bpp)
+{
+	const uint32_t *step = steps, *table = lut;
+	unsigned pairs = pic_w / 2;
+	uint32_t last = 0;
+	int siting = chroma;
+
+#ifdef __PPC__
+	/* 16 pairs' steps go into the condition register at once, so testing
+	 * one is only a branch: C needs another instruction for each. */
+	if (pairs >= 16) {
+		const uint8_t *in = row - bpp;
+		uint32_t *to = out - 1, next, t, mixed;
+		unsigned blocks = pairs / 16;
+#define STEPS16(LOAD, MIX) \
+	__asm__ ( \
+		"0:	lwz %[t],0(%[step])\n" \
+		"	addi %[step],%[step],4\n" \
+		"	mtcrf 0xff,%[t]\n" \
+		"	.irp n,0,2,4,6,8,10,12,14,16,18,20,22,24,26,28,30\n" \
+		"	bf \\n,2\\n\\()f\n" \
+		"	" LOAD "\n" \
+		"	rlwinm %[next],%[next],2,15,29\n" \
+		"	bt \\n+1,1\\n\\()f\n" \
+		"	lwzx %[last],%[table],%[next]\n" \
+		"2\\n:	stwu %[last],4(%[to])\n" \
+		"3\\n:\n" \
+		"	.endr\n" \
+		"	bdnz 0b\n" \
+		"	b 9f\n" \
+		/* mix(), out of the way of the common case */ \
+		"	.irp n,0,2,4,6,8,10,12,14,16,18,20,22,24,26,28,30\n" \
+		"1\\n:	lwzx %[next],%[table],%[next]\n" \
+		MIX \
+		"	mr %[last],%[next]\n" \
+		"	stwu %[mixed],4(%[to])\n" \
+		"	b 3\\n\\()b\n" \
+		"	.endr\n" \
+		"9:\n" \
+		: [step] "+b" (step), [in] "+b" (in), [to] "+b" (to), [last] "+r" (last), \
+		  [blocks] "+c" (blocks), [next] "=&r" (next), [t] "=&r" (t), [mixed] "=&r" (mixed) \
+		: [table] "b" (table), [mask] "r" (0x00FE00FE) \
+		: "cr0", "cr1", "cr2", "cr3", "cr4", "cr5", "cr6", "cr7", "memory")
+#define MIX_CENTER \
+		"	xor %[t],%[last],%[next]\n" \
+		"	and %[t],%[t],%[mask]\n" \
+		"	or %[mixed],%[last],%[next]\n" \
+		"	srwi %[t],%[t],1\n" \
+		"	subf %[mixed],%[t],%[mixed]\n" \
+		"	rlwimi %[mixed],%[last],0,0,7\n" \
+		"	rlwimi %[mixed],%[next],0,16,23\n"
+#define MIX_LEFT \
+		"	mr %[mixed],%[last]\n" \
+		"	rlwimi %[mixed],%[next],0,16,23\n"
+#define MIX_RIGHT \
+		"	mr %[mixed],%[next]\n" \
+		"	rlwimi %[mixed],%[last],0,0,7\n"
+#define STEPS16_SITED(LOAD) \
+		do { \
+			if (siting == CHROMA_LEFT) \
+				STEPS16(LOAD, MIX_LEFT); \
+			else if (siting == CHROMA_RIGHT) \
+				STEPS16(LOAD, MIX_RIGHT); \
+			else \
+				STEPS16(LOAD, MIX_CENTER); \
+		} while (0)
+		if (bpp == 4)
+			STEPS16_SITED("lwzu %[next],4(%[in])");
+		else
+			STEPS16_SITED("lhzu %[next],2(%[in])");
+#undef STEPS16_SITED
+#undef STEPS16
+		out = to + 1;
+		row = in + bpp;
+		pairs %= 16;
+	}
+#endif
+
+	while (pairs) {
+		uint32_t s = *step++;
+		unsigned n = pairs < 16 ? pairs : 16;
+		pairs -= n;
+		for (; n; n--, s <<= 2) {
+			if (s & 0x80000000) {
+				uint32_t w = table[pixel(row, bpp, 0)];
+				row += bpp;
+				*out++ = s & 0x40000000 ? mix(last, w, siting) : w;
+				last = w;
+			} else {
+				*out++ = last;
+			}
+		}
+	}
+}
+
+/* Each luma averaged with the next one, or with the one before, rounded up,
+ * two at a time. The one at the end stays. `with` is each word with its
+ * neighbours' lumas in place of its own, so chroma averages to itself. */
+static void shift_luma(uint32_t *out, unsigned words, bool next)
+{
+	if (next) {
+		uint32_t w = out[0];
+		for (unsigned i = 1; i <= words; i++) {
+			uint32_t after = i < words ? out[i] : w << 16;
+			uint32_t with = (w & 0x00FF00FF) | (w << 16 & 0xFF000000) | (after >> 16 & 0x0000FF00);
+			out[i - 1] = (w | with) - (((w ^ with) & 0xFE00FE00) >> 1);
+			w = after;
+		}
+	} else {
+		uint32_t before = out[0] >> 16;
+		for (unsigned i = 0; i < words; i++) {
+			uint32_t w = out[i];
+			uint32_t with = (w & 0x00FF00FF) | (before << 16 & 0xFF000000) | (w >> 16 & 0x0000FF00);
+			out[i] = (w | with) - (((w ^ with) & 0xFE00FE00) >> 1);
+			before = w;
+		}
+	}
+}
+
+/* One picture line: pic_w / 2 words from a source row. A pair inside one
+ * source pixel is that pixel's word: exact 4:4:4. */
 static void write_line(uint32_t *out, const uint8_t *row, unsigned bpp)
 {
-	unsigned pairs = pic_w / 2;
-	for (unsigned j = 0; j < pairs; j++) {
-		unsigned a = pixel(row, bpp, src_x[2 * j]), b = pixel(row, bpp, src_x[2 * j + 1]);
-		uint32_t wa = lut[a];
-		if (a == b) {
-			out[j] = wa; /* one source pixel: exact 4:4:4 */
-			continue;
-		}
-		uint32_t wb = lut[b];
-		uint32_t cb, cr;
-		switch (chroma) {
-			case CHROMA_LEFT:  cb = (wa >> 16) & 0xFF; cr = wa & 0xFF; break;
-			case CHROMA_RIGHT: cb = (wb >> 16) & 0xFF; cr = wb & 0xFF; break;
-			default:
-				cb = (((wa >> 16) & 0xFF) + ((wb >> 16) & 0xFF) + 1) / 2;
-				cr = ((wa & 0xFF) + (wb & 0xFF) + 1) / 2;
-		}
-		out[j] = (wa & 0xFF000000) | cb << 16 | (wb & 0x0000FF00) | cr;
-	}
+	if (steps)
+		write_steps(out, row, bpp);
+	else
+		write_any(out, row, bpp);
 
 	/* Off-centre siting with exact chroma: move luma half a sample so a
 	 * receiver that expects it there rebuilds it in place (10 §4.2). */
-	if (chroma != CHROMA_CENTER && pairs > 1) {
-		uint8_t *y = (uint8_t *)out;
-		unsigned n = pairs * 2;
-		if (chroma == CHROMA_LEFT)
-			for (unsigned k = 0; k + 1 < n; k++)
-				y[k * 2] = (y[k * 2] + y[k * 2 + 2] + 1) / 2;
-		else
-			for (unsigned k = n - 1; k > 0; k--)
-				y[k * 2] = (y[k * 2] + y[k * 2 - 2] + 1) / 2;
-	}
+	if (chroma != CHROMA_CENTER && pic_w > 2)
+		shift_luma(out, pic_w / 2, chroma == CHROMA_LEFT);
 }
 
 static void fill(uint32_t *out, unsigned words, uint32_t word)
 {
 	for (unsigned i = 0; i < words; i++)
 		out[i] = word;
+}
+
+/* ---- Whole lines ----------------------------------------------------- */
+
+/* The frame is written from end to end and is far bigger than the cache.
+ * dcbz makes each 32-byte cache line without reading the old frame's from
+ * memory first. It needs whole lines of cached memory: an XFB is both (its
+ * width is padded to 16 pixels, and FrontendCPUFrame gives the cached
+ * address). The FPU moves 8 bytes at a time. */
+#ifdef __PPC__
+#define CACHE_WORDS 8
+typedef struct { double d[4]; } __attribute__((may_alias)) block_t;
+
+static inline void new_block(block_t *b)
+{
+	__asm__ volatile ("dcbz 0,%1" : "=m" (*b) : "r" (b));
+}
+#endif
+
+static void start_line(uint32_t *line, unsigned words)
+{
+#ifdef __PPC__
+	for (block_t *b = (block_t *)line; words; words -= CACHE_WORDS)
+		new_block(b++);
+#endif
+}
+
+static void copy_line(uint32_t *line, const uint32_t *from, unsigned words)
+{
+#ifdef __PPC__
+	block_t *to = (block_t *)line;
+	const block_t *b = (const block_t *)from;
+	for (; words; words -= CACHE_WORDS, to++, b++) {
+		double d0 = b->d[0], d1 = b->d[1], d2 = b->d[2], d3 = b->d[3];
+		new_block(to);
+		to->d[0] = d0;
+		to->d[1] = d1;
+		to->d[2] = d2;
+		to->d[3] = d3;
+	}
+#else
+	memcpy(line, from, words * 4);
+#endif
 }
 
 void ColourWrite(const void *pixels, unsigned bpp, unsigned w, unsigned h, unsigned stride)
@@ -324,15 +520,17 @@ void ColourWrite(const void *pixels, unsigned bpp, unsigned w, unsigned h, unsig
 
 	for (unsigned y = 0; y < rmode.xfbHeight; y++) {
 		uint32_t *line = xfb + y * words;
-		if (y < pic_y || y >= pic_y + pic_h) {
+		bool picture = y >= pic_y && y < pic_y + pic_h;
+		if (picture ? (y - pic_y) % line_scale : y && y != pic_y + pic_h) {
+			copy_line(line, line - words, words); /* the same again */
+			continue;
+		}
+		start_line(line, words);
+		if (!picture) {
 			fill(line, words, black);
 			continue;
 		}
 		unsigned sy = (y - pic_y) / line_scale;
-		if (y > pic_y && (y - pic_y) % line_scale) {
-			memcpy(line, line - words, words * 4); /* the same source line */
-			continue;
-		}
 		fill(line, left, black);
 		write_line(line + left, src + sy * stride * bpp, bpp);
 		fill(line + left + pic_w / 2, right, black);

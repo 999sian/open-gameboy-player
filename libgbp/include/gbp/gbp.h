@@ -30,6 +30,7 @@
 #include "gbp_regs.h"
 #include "gbp_codec.h"
 #include "gbp_interp.h"
+#include "gbp_rumble.h"
 
 #ifdef __cplusplus
 extern "C" {
@@ -74,6 +75,10 @@ typedef struct {
 	/* Pass L and R to the GBA in GB mode. GBI masks them there, so the
 	 * GBA's own stretch toggle never runs. */
 	bool gb_lr;
+	/* Answer games that look for a Game Boy Player: press the keys they
+	 * wait for while their logo shows, then ask what the motor should do
+	 * (gbp_get_motor). The link tunnel is in use from then on. */
+	bool enhance;
 } gbp_config_t;
 
 /* The CONTROL register, decoded. */
@@ -97,6 +102,7 @@ typedef struct {
 	uint32_t link_words;  /* words received */
 	uint32_t sleeps;      /* GBA stop-mode notifications answered */
 	uint32_t power_ons;
+	uint32_t logos;       /* Game Boy Player logo frames seen */
 	uint16_t last_status; /* IRQ register, last pass */
 	uint8_t control_before_power; /* CONTROL read just before the last power-on (0x90/0x92 expected) */
 	/* Each rate is zero during warmup or after 250 ms without that stream. */
@@ -139,6 +145,7 @@ void gbp_set_keys(uint16_t keys);
 void gbp_set_mono(bool mono);
 void gbp_set_audio(uint16_t window, uint8_t left, uint8_t right);
 void gbp_set_gb_lr(bool pass);
+void gbp_set_enhance(bool on);
 /* Power switch. Off masks the device interrupt and removes power; on
  * repeats the power-on sequence, so the GBA cold-boots. GBI keeps the power
  * off for as long as the Reset button (or B+X+Start) is held. */
@@ -149,6 +156,9 @@ void gbp_reset(void);
 
 gbp_control_t gbp_get_control(void);
 void gbp_get_stats(gbp_stats_t *out);
+/* What the game wants its motor to do (GBP_MOTOR_STOP unless config.enhance
+ * is on and the game uses it). connected may be NULL. */
+gbp_motor_t gbp_get_motor(bool *connected);
 
 /* Link tunnel. While disabled (the default) CONTROL reports the tunnel as
  * blocked, as GBI does with no link session. Words go out one per pass, only
