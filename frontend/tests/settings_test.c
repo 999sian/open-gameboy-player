@@ -338,6 +338,45 @@ static void test_reset_hold(void)
 	CHECK(TableResetHoldFrames(RHOLD_73) == 73 && TableResetHoldFrames(RHOLD_OFF) == 0);
 }
 
+/* The button is down for the first frames, and its interrupt reports a press
+ * in frame irq (-1: never). Returns how many frames the system is off, or 999
+ * if it starts more than once. */
+static unsigned frames_off(unsigned frames, unsigned down, int irq)
+{
+	reset_hold_t h = {0};
+	unsigned off = 0, starts = 0;
+	bool was = false;
+	for (int f = 0; f < 300; f++) {
+		bool now = ResetHoldFrame(&h, (unsigned)f < down, f == irq, frames);
+		off += now;
+		starts += was && !now;
+		was = now;
+	}
+	return starts > 1 ? 999 : off;
+}
+
+static void test_reset_button(void)
+{
+	CHECK(frames_off(0, 0, -1) == 0);    /* nothing happens by itself */
+	CHECK(frames_off(73, 0, -1) == 0);
+	CHECK(frames_off(0, 1, -1) == 1);
+	CHECK(frames_off(0, 100, -1) == 100); /* off while held, with no hold set, too */
+	CHECK(frames_off(0, 100, 0) == 100);
+	CHECK(frames_off(73, 100, 0) == 100);
+	CHECK(frames_off(73, 5, 0) == 73);
+	/* Pressed and let go between two frames: only the interrupt saw it. */
+	CHECK(frames_off(0, 0, 0) == 1);
+	CHECK(frames_off(73, 0, 0) == 73);
+	/* The interrupt comes after the frame that saw the button first. */
+	CHECK(frames_off(0, 3, 1) == 3);
+
+	/* Down since before the first look, as when a menu closes: no press. */
+	reset_hold_t h = { .down = true };
+	CHECK(!ResetHoldFrame(&h, true, false, 73));
+	CHECK(!ResetHoldFrame(&h, false, false, 73));
+	CHECK(ResetHoldFrame(&h, true, false, 73));
+}
+
 static void test_tables(void)
 {
 	unsigned char t[7], e[7], o[7];
@@ -483,6 +522,7 @@ int main(void)
 	test_cli();
 	test_socd();
 	test_reset_hold();
+	test_reset_button();
 	test_tables();
 	test_game();
 	printf("libgcfrontend settings: %u checks, %u failures\n", checks, failures);

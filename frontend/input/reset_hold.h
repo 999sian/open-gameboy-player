@@ -21,6 +21,7 @@
 typedef struct {
 	bool active;
 	unsigned left;   /* frames still to wait */
+	bool down;       /* the button, one frame ago */
 } reset_hold_t;
 
 /* A reset press (or a new one while holding): off for frames from now. */
@@ -29,5 +30,11 @@ void ResetHoldPress(reset_hold_t *h, unsigned frames);
 /* Once per displayed frame. held: the reset button (or combo) is down.
  * True while the system must stay off; false from the frame it may start. */
 bool ResetHoldTick(reset_hold_t *h, bool held);
+
+/* Both of these for a program's main loop, once per displayed frame. down:
+ * the reset button (or combo) as it is now. pressed: its interrupt has
+ * reported a press since the last frame, and it may be up again already.
+ * frames: the shortest time off. A press takes at least one frame. */
+bool ResetHoldFrame(reset_hold_t *h, bool down, bool pressed, unsigned frames);
 
 #endif /* GCF_RESET_HOLD_H */

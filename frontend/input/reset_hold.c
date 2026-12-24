@@ -30,3 +30,12 @@ bool ResetHoldTick(reset_hold_t *h, bool held)
 	h->active = false;
 	return false;
 }
+
+bool ResetHoldFrame(reset_hold_t *h, bool down, bool pressed, unsigned frames)
+{
+	pressed |= down && !h->down;
+	h->down = down;
+	if (pressed)
+		ResetHoldPress(h, frames);
+	return ResetHoldTick(h, down || pressed);
+}

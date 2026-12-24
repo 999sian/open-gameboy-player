@@ -380,7 +380,10 @@ void SessionPowerSwitch(bool held)
 	if (!running || held == held_reset)
 		return;
 	held_reset = held;
-	/* Off while held; on release the GBA cold-boots (if it was on). */
+	/* Off while held; on release the GBA cold-boots. Switched off in the
+	 * menu before, it comes on as well; switched off meanwhile, it doesn't. */
+	if (held)
+		powered = true;
 	gbp_set_power(held ? false : powered);
 }
 
@@ -420,7 +423,9 @@ void SessionDescribe(char *out, unsigned size)
 	}
 	gbp_control_t c = gbp_get_control();
 	if (gbp_get_state() == GBP_STATE_OFF) {
-		snprintf(out, size, "%s", c.powered ? "Powering off - wait" : "Power off. Change cartridge, then power on.");
+		snprintf(out, size, "%s", c.powered ? "Powering off - wait"
+			: powered ? "Held in reset until the menu closes"
+			: "Power off. Change cartridge, then power on.");
 		return;
 	}
 	const char *text = no_picture();

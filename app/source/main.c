@@ -80,7 +80,6 @@ int main(int argc, char **argv)
 	uint16_t suppress = 0; /* keys held when the menu closed */
 	bool was_menu = false;
 	reset_hold_t hold = {0};
-	bool reset_was = false;
 
 	for (;;) {
 		keys_t k = KeysPoll(UIActive(), SessionPlayingGBA());
@@ -114,12 +113,9 @@ int main(int argc, char **argv)
 			 * switch, off while held, and with a reset hold (GBI's
 			 * --delay-reset) for at least that many frames. Held
 			 * B+X+Start for half a second leaves. */
-			bool reset = k.power_hold || SYS_ResetButtonDown();
-			if ((reset && !reset_was) || state.reset)
-				ResetHoldPress(&hold, TableResetHoldFrames(settings.reset_hold));
-			reset_was = reset;
+			SessionPowerSwitch(ResetHoldFrame(&hold, k.power_hold || SYS_ResetButtonDown(), state.reset,
+			                                  TableResetHoldFrames(settings.reset_hold)));
 			state.reset = false;
-			SessionPowerSwitch(ResetHoldTick(&hold, reset));
 			if (k.exit) {
 				SessionStop();
 				SettingsSave();

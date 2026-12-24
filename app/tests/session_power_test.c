@@ -30,6 +30,8 @@
 #define REFRESH_US 16683
 #define NO_VIDEO "No video - waiting for signal"
 #define NO_CART  "Cartridge out. Put one in to start."
+#define HELD     "Held in reset until the menu closes"
+#define OFF      "Power off. Change cartridge, then power on."
 
 static unsigned checks, failures;
 #define CHECK(c) do { checks++; if (!(c)) { failures++; printf("FAIL %s:%d: %s\n", __FILE__, __LINE__, #c); } } while (0)
@@ -171,9 +173,11 @@ static void test_the_reset_button(void)
 	SessionPowerSwitch(true);
 	run(5000);
 	same(__LINE__, "the status", status, ""); /* the player knows */
+	/* The menu opened meanwhile: it offers "Power off". */
 	SessionDescribe(menu, sizeof menu);
-	same(__LINE__, "the menu", menu, "Power off. Change cartridge, then power on.");
+	same(__LINE__, "the menu", menu, HELD);
 	same(__LINE__, "the subtitle", SessionSubtitle(), "Game not running");
+	CHECK(SessionPowered());
 	CHECK(!counter);
 	SessionPowerSwitch(false);
 	draw();
@@ -198,12 +202,37 @@ static void test_the_power_switch_in_the_menu(void)
 	run(5000);
 	same(__LINE__, "the status", status, "");
 	SessionDescribe(menu, sizeof menu);
-	same(__LINE__, "the menu", menu, "Power off. Change cartridge, then power on.");
+	same(__LINE__, "the menu", menu, OFF);
 	same(__LINE__, "the subtitle", SessionSubtitle(), "Power off requested");
 	CHECK(!counter);
 	SessionTogglePower();
 	draw();
 	STARTS_OVER();
+
+	/* Reset starts it, too. */
+	SessionTogglePower();
+	run(5000);
+	SessionPowerSwitch(true);
+	run(100);
+	SessionDescribe(menu, sizeof menu);
+	same(__LINE__, "the menu", menu, HELD);
+	SessionPowerSwitch(false);
+	draw();
+	SHOWS("");
+	STARTS_OVER();
+
+	/* Switched off in the menu while Reset is held. */
+	SessionPowerSwitch(true);
+	run(2000);
+	SessionTogglePower();
+	run(100);
+	SessionDescribe(menu, sizeof menu);
+	same(__LINE__, "the menu", menu, OFF);
+	SessionPowerSwitch(false); /* let go, or the menu closed */
+	run(3000);
+	SessionDescribe(menu, sizeof menu);
+	same(__LINE__, "the menu", menu, OFF);
+	CHECK(!SessionPowered());
 	SessionStop();
 }
 
