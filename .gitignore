@@ -8,3 +8,8 @@ frontend/tests/settings_test
 frontend/tests/menu_test
 frontend/tests/trigger_test
 frontend/tests/vi_lock_test
+frontend/tests/fit_scale_test
+frontend/tests/menu_chord_test
+frontend/tests/profile_test
+frontend/tests/preview_matrix_test
+frontend/tests/cpu_draw_test

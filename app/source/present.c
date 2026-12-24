@@ -54,8 +54,9 @@ static void apply_state(void)
 	state.scale  = DisplayFilterScale(settings.filter);
 	state.scaler = settings.scaler;
 	state.dither = settings.dither;
-	ProfileSet(settings.auto_lcd ? (gbp_get_control().gb_mode ? COLOUR_PROFILE_GBC : COLOUR_PROFILE_GBA) :
-	           settings.colour_profile, INTENT_PERCEPTUAL);
+	int profile = settings.auto_lcd ? (gbp_get_control().gb_mode ? COLOUR_PROFILE_GBC : COLOUR_PROFILE_GBA) :
+	              settings.colour_profile;
+	ProfileSet(profile, INTENT_PERCEPTUAL, settings.colourspace);
 	/* The GBP's pixels have red in the high bits. */
 	ColourSetup(settings.colourspace, settings.chroma, settings.colour_output == COUT_CPU, true);
 }

@@ -85,6 +85,17 @@ static const char *const window_names[]  = { "Auto (512 GBA, 256 GB)", "256 cycl
 static const char *const lr_names[]      = { "Off", "On (GBA stretch)" };
 static const char *const osd_names[]     = { "Off", "Frame rate" };
 
+/* What a scale too large for the video mode comes down to. */
+static const char *scale_name(void)
+{
+	static char name[24];
+	unsigned fits = settings.scaled_size ? FrontendWholeScale(settings.scaled_size) : 0;
+	if (fits == (unsigned)settings.scaled_size)
+		return zoom_tokens[settings.scaled_size];
+	snprintf(name, sizeof name, "%s (%ux fits)", zoom_tokens[settings.scaled_size], fits);
+	return name;
+}
+
 static bool strobe_available(void)    { return VideoRefreshRate() > 90.; }
 static bool chroma_available(void)    { return settings.colour_output == COUT_CPU || !TABLE_CSPACE_GX(settings.colourspace); }
 
@@ -101,7 +112,7 @@ const option_t settings_options[] = {
 	{ "video_buffers","Video buffering",  "Video",   &settings.video_buffers,VBUF_COUNT,       table_buffers_tokens, table_buffers_names, APPLY_LIVE },
 	{ "vfilter",      "Copy filter",      "Video",   &settings.vfilter,      VFILTER_COUNT,    table_vfilter_tokens, table_vfilter_names, APPLY_LIVE },
 	{ "auto_lcd", "Match cartridge LCD", "Picture", &settings.auto_lcd, 2, onoff_tokens, onoff_names, APPLY_COLOUR },
-	{ "scaled_size", "Integer scale", "Picture", &settings.scaled_size, N(zoom_tokens), zoom_tokens, zoom_tokens, APPLY_SOURCE },
+	{ "scaled_size", "Integer scale", "Picture", &settings.scaled_size, N(zoom_tokens), zoom_tokens, zoom_tokens, APPLY_SOURCE, NULL, scale_name },
 	{ "screen",       "Screen size",      "Picture", &settings.screen_mode,  DISPLAY_SCREEN_COUNT, display_screen_tokens, display_screen_names,  APPLY_SOURCE },
 	{ "filter",       "Filter",           "Picture", &settings.filter,       DISPLAY_FILTER_COUNT, display_filter_tokens, display_filter_names,  APPLY_SOURCE },
 	{ "scaler",       "Scaler",           "Picture", &settings.scaler,       DISPLAY_SCALER_COUNT, display_scaler_tokens, display_scaler_names,  APPLY_COLOUR },
@@ -113,6 +124,7 @@ const option_t settings_options[] = {
 	{ "colourspace",  "Colour space",     "Video", &settings.colourspace, CSPACE_COUNT, table_colourspace_tokens, table_colourspace_names, APPLY_COLOUR },
 	{ "colour_output","Picture writer",   "Video", &settings.colour_output, COUT_COUNT, table_colour_output_tokens, table_colour_output_names, APPLY_COLOUR },
 	{ "chroma_location","Chroma siting",  "Video", &settings.chroma, CHROMA_COUNT,     table_chroma_tokens, table_chroma_names, APPLY_COLOUR, chroma_available },
+	{ "speed_check",  "Speed check",      "Picture", &settings.speed_check, 2,               table_onoff_tokens, table_onoff_names, APPLY_LIVE },
 	{ "osd",          "Frame rate",       "Picture", &settings.osd,        2,                table_onoff_tokens, osd_names, APPLY_LIVE },
 	{ "input_viewer", "Input viewer",     "Picture", &settings.input_viewer, VIEWER_COUNT,   table_viewer_tokens, table_viewer_names, APPLY_LIVE },
 	{ "frame_counter","Frame counter",    "Picture", &settings.frame_counter, 2,             table_onoff_tokens, table_onoff_names, APPLY_LIVE },

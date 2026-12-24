@@ -15,6 +15,7 @@
 #                made with gcc-ar, so the consumer's link can inline it.
 #   GCF_CFLAGS   extra compiler flags
 #   GBA_TITLE    the first line the GBA controller program shows
+#   GBA_MENU     its line about the menu (up to 29 characters)
 #
 # This Source Code Form is subject to the terms of the Mozilla Public
 # License, v. 2.0. If a copy of the MPL was not distributed with this
@@ -34,6 +35,7 @@ GCF_LIBDIR ?= $(GCF)/lib
 GCF_OPT    ?= -O2
 GCF_CFLAGS ?=
 GBA_TITLE  ?= GameCube controller
+GBA_MENU   ?= L + R: menu
 
 DIRS       := video input ui settings audio
 SRCS       := $(foreach d,$(DIRS),$(wildcard $(GCF)/$(d)/*.c))
@@ -64,7 +66,7 @@ $(GCF_LIBDIR)/libgcfrontend.a: $(OBJS)
 
 # The GBA controller program, multibooted to a GBA on the link cable.
 gba:
-	@$(MAKE) --no-print-directory -C $(GCF)/gba OUT=$(GCF_BUILD)/gba TITLE='$(GBA_TITLE)'
+	@$(MAKE) --no-print-directory -C $(GCF)/gba OUT=$(GCF_BUILD)/gba TITLE='$(GBA_TITLE)' MENU='$(GBA_MENU)'
 
 $(GCF_BUILD)/gba/gba_controller.bin: gba
 	@:

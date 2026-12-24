@@ -29,6 +29,7 @@
 #include <gccore.h>
 #include <ogc/machine/processor.h>
 #include <ogc/lwp_watchdog.h>
+#include "fit_scale.h"
 #include "frontend.h"
 #include "display.h"
 #include "gx.h"
@@ -40,28 +41,6 @@
 #include "tables.h"
 #include <string.h>
 #include <ogc/si.h>
-
-state_t default_state, state = {
-	.draw_osd       = true,
-	.draw_wait      = true,
-	.aspect         = { 4., 3. },
-	.zoom           = { 2., 2. },
-	.zoom_auto      = true,
-	.zoom_ratio     = .75,
-	.scale          = 1,
-	.poll           = 1,
-	.filter         = FILTER_NONE,
-	.filter_weight  = { 141./255., 141./255., 141./255. },
-	.dither         = DITHER_THRESHOLD,
-	.scaler         = SCALER_AREA,
-	.profile_intent = INTENT_PERCEPTUAL,
-	.profile        = PROFILE_GBI,
-	.input_matrix   = MATRIX_IDENTITY,
-	.input_trc      = TRC_GAMMA22,
-	.input_gamma    = { 2.2, 2.2, 2.2 },
-	.output_gamma   = 2.2,
-	.contrast       = { 1., 1., 1. },
-};
 
 static void *displist[2];
 static uint32_t dispsize[2];
@@ -315,8 +294,6 @@ bool FrontendTwoPassCopyAvailable(void)
 
 void FrontendInit(void)
 {
-	default_state = state;
-
 	GXInit();
 	GXPlanarAllocState();
 	GXPrescaleAllocState();
@@ -331,19 +308,35 @@ void FrontendInit(void)
 	VideoSetPostRetraceCallback(vsync_cb);
 }
 
+/* What has to fit, and where: what the source crop leaves. A border
+ * reserves 1/16 of the height above and below (GBI's --format=border makes
+ * the picture area 8/9 as tall). */
+static float fit_area(unsigned *w, unsigned *h)
+{
+	*w = state.crop_src.w && state.crop_src.w < src_width ? state.crop_src.w : src_width;
+	*h = state.crop_src.h && state.crop_src.h < src_height ? state.crop_src.h : src_height;
+	return state.border ? screen.h * 8. / 9. : screen.h;
+}
+
+unsigned FrontendWholeScale(unsigned want)
+{
+	unsigned fit_w, fit_h;
+	if (!src_height)
+		return want; /* no picture yet */
+	float area_h = fit_area(&fit_w, &fit_h);
+	return FitWholeScale(want, fit_w, fit_h, viewport.h * area_h / screen.h, viewport.w,
+	                     (float)screen.h * viewport.w / ((float)viewport.h * screen.w));
+}
+
 void FrontendSetScreenMode(unsigned mode)
 {
-	/* A border reserves 1/16 of the height above and below (GBI's
-	 * --format=border makes the picture area 8/9 as tall). */
-	float area_h = state.border ? screen.h * 8. / 9. : screen.h;
-	/* Fit what the source crop leaves. */
-	unsigned fit_w = state.crop_src.w && state.crop_src.w < src_width ? state.crop_src.w : src_width;
-	unsigned fit_h = state.crop_src.h && state.crop_src.h < src_height ? state.crop_src.h : src_height;
+	unsigned fit_w, fit_h;
+	float area_h = fit_area(&fit_w, &fit_h);
 
 	if (state.scaled) {
 		/* Whole lines per Game Boy pixel: viewport.h lines show screen.h units. */
 		state.zoom.x =
-		state.zoom.y = (float)state.scaled * screen.h / viewport.h;
+		state.zoom.y = (float)FrontendWholeScale(state.scaled) * screen.h / viewport.h;
 		return;
 	}
 

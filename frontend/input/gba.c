@@ -6,8 +6,8 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/.
  *
  * Modified for SameBoy GC: multiboots SameBoy GC's own GBA controller program
- * (gba/) instead of emgba's, and reads the GBA's buttons from it each frame
- *.
+ * (gba/) instead of emgba's, reads the GBA's buttons from it each frame, and
+ * lets go of the buttons of a wheel or N64 pad that was pulled out.
  * Moved from SameBoy GC into Open GameBoy Player's shared frontend.
  */
 
@@ -266,6 +266,13 @@ static void *thread_func(void *arg)
 						gba_poll(chan);
 					else if (type != SI_GBA)
 						gba_forget(chan);
+					/* What was pulled out holds nothing any more, but
+					 * libogc2 leaves these two's last buttons there.
+					 * (Busy and unknown: it can still be there.) */
+					if (type != SI_ERROR_BUSY && type != SI_ERROR_UNKNOWN) {
+						gc_steering.status[chan] = (SISteeringStatus){0};
+						n64_controller.status[chan] = (N64Status){0};
+					}
 					gc_controller.status[chan].err = PAD_ERR_NO_CONTROLLER;
 					gc_steering.status[chan].err = SI_STEERING_ERR_NO_CONTROLLER;
 					n64_controller.status[chan].err = N64_ERR_NO_CONTROLLER;

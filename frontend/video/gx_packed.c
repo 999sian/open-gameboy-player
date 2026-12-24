@@ -4,6 +4,8 @@
  * This Source Code Form is subject to the terms of the Mozilla Public
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/.
+ *
+ * Modified for Open GameBoy Player: GXPackedApplyMix sets the channel swap.
  */
 
 #include <malloc.h>
@@ -125,6 +127,10 @@ void GXPackedApplyMix(gx_surface_t *dst, gx_surface_t *src)
 	GX_SetNumTexGens(1);
 	GX_SetNumIndStages(0);
 	GX_SetNumTevStages(2);
+
+	/* Not left to the pass before, which swaps red and blue when this is a
+	 * draw's second picture. */
+	GX_SetTevSwapModeTable(GX_TEV_SWAP0, GX_CH_RED, GX_CH_GREEN, GX_CH_BLUE, GX_CH_ALPHA);
 
 	GX_SetTevKColor(GX_KCOLOR0, (GXColor){alpha[2], alpha[1], alpha[0]});
 

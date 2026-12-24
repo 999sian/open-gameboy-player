@@ -104,6 +104,8 @@ void *VideoFramebufferCached(uint32_t index);
 void VideoSetFramebuffer(uint32_t index);
 /* A finished picture: shown as the buffering depth says. */
 void VideoPresentFramebuffer(uint32_t index);
+/* Refreshes so far that came round before the next picture was finished. */
+uint32_t VideoMissedRefreshes(void);
 
 /* GBI's --delay-video (gbi-notes/10 §2.5): 0 draws into the XFB on screen
  * (lowest latency, may tear), 1 shows a finished picture from the next

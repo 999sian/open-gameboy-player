@@ -24,9 +24,11 @@ enum {
 };
 
 /* Sets state's matrix, transfer curve, gammas, brightness and contrast for a
- * profile and intent (state.h INTENT_*). Returns true if anything changed;
- * the GX surfaces must then be rebuilt and ProfileCommit called. */
-bool ProfileSet(int profile, int intent);
+ * profile, intent (state.h INTENT_*) and colour space (tables.h CSPACE_*).
+ * For BT.709, Off is made as sRGB: neither changes the colours, but BT.709 can
+ * only be right without a gamma (preview_matrix.h). Returns true if anything
+ * changed; the GX surfaces must then be rebuilt and ProfileCommit called. */
+bool ProfileSet(int profile, int intent, int colourspace);
 
 /* Rebuilds the preview pass's matrix and sets the output gamma. Call with
  * the GPU idle (after FrontendFreeSource). */

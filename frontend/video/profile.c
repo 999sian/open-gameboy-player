@@ -12,10 +12,9 @@
 
 #include <math.h>
 #include <string.h>
-#include <gccore.h>
-#include "gx.h"
 #include "profile.h"
 #include "state.h"
+#include "tables.h"
 
 static void set3(float v[3], float x)
 {
@@ -58,9 +57,12 @@ static int plain(int matrix)
 	return state.profile_intent == INTENT_SATURATION ? MATRIX_IDENTITY : matrix;
 }
 
-bool ProfileSet(int profile, int intent)
+bool ProfileSet(int profile, int intent, int colourspace)
 {
 	state_t before = state;
+
+	if (profile == COLOUR_PROFILE_OFF && colourspace == CSPACE_YCC709)
+		profile = COLOUR_PROFILE_SRGB;
 
 	state.profile_intent = intent;
 
@@ -137,17 +139,4 @@ bool ProfileSet(int profile, int intent)
 		memcmp(state.input_alpha, before.input_alpha, sizeof state.input_alpha) ||
 		memcmp(state.brightness, before.brightness, sizeof state.brightness) ||
 		memcmp(state.contrast, before.contrast, sizeof state.contrast);
-}
-
-void ProfileCommit(void)
-{
-	GXPreviewFreeState();
-	GXPreviewAllocState();
-
-	/* As GXInit: the display copy re-encodes linear light. */
-	switch (lrintf(state.output_gamma * 10.)) {
-		case 10: GX_SetDispCopyGamma(GX_GM_1_0); break;
-		case 17: GX_SetDispCopyGamma(GX_GM_1_7); break;
-		case 22: GX_SetDispCopyGamma(GX_GM_2_2); break;
-	}
 }

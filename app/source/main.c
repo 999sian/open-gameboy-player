@@ -15,8 +15,8 @@
 
 #include <stdlib.h>
 #include <gccore.h>
+#include <ogc/timesupp.h>
 #include "audio.h"
-#include "input.h"
 #include "keys.h"
 #include "display.h"
 #include "present.h"
@@ -67,7 +67,7 @@ int main(int argc, char **argv)
 	VIDEO_Init();
 	SettingsLoad(argc > 0 ? argv[0] : NULL);
 	PresentInit();
-	InputInit();
+	KeysInit();
 	PresentApplyLive(); /* the poll rate, once the SI is set up */
 	AudioInit();
 
@@ -83,7 +83,7 @@ int main(int argc, char **argv)
 	bool reset_was = false;
 
 	for (;;) {
-		keys_t k = KeysPoll(UIActive());
+		keys_t k = KeysPoll(UIActive(), SessionPlayingGBA());
 
 		if (state.quit & KEY_POWEROFF) {
 			SessionStop();
@@ -93,7 +93,12 @@ int main(int argc, char **argv)
 
 		if (UIActive()) {
 			state.reset = false;
+			/* Longer than drawing a menu takes, as for saving to the SD card:
+			 * the refreshes missed meanwhile are no fault in the picture. */
+			uint64_t before = gettime();
 			UIUpdate(k.menu);
+			if (ticks_to_millisecs(diff_ticks(before, gettime())) >= 5)
+				SessionSpeedRestart();
 			SessionUpdate(0);
 			was_menu = true;
 		} else if (k.menu) {
@@ -124,7 +129,7 @@ int main(int argc, char **argv)
 		}
 
 		/* No shaking behind the menu. */
-		KeysRumble(UIActive() ? GBP_MOTOR_STOP : SessionMotor());
+		KeysRumble(UIActive() ? (gbp_motors_t){0} : SessionMotors());
 
 		PresentBegin();
 		/* UIDrawBegin draws directly into CPU frames, including in High-Fidelity. */

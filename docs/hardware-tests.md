@@ -15,8 +15,9 @@ session loses about 100 audio blocks.
 
 The in-game menu (X) shows two status lines: what the GBA is running and
 whether it is powered; then the measured frame rate, audio rate, interrupts
-per second, CONTROL before power-on and now, and the number of sleeps
-answered.
+per second, CONTROL before power-on and now, and, once there are any, the
+number of sleeps answered ("sleep") and of power cuts because of a cartridge
+change ("cart").
 
 | # | Test | How | Pass | Risk it covers |
 |---|---|---|---|---|
@@ -30,9 +31,9 @@ answered.
 | T8 | **Keys** | A key-tester ROM; press each button | A B Select Start Right Left Up Down, and L = bit 8, R = bit 9 | KEYPAD L/R order |
 | T9 | **Audio decode** | Settings → Sound decoder: Auto, 256 and 512, on a GBA game and on a GB game. Settings → Swap left/right if the sides are reversed | A clean tone at the right pitch; no drift over 10 minutes | stream choice (3/7); the GBA-mode window; the pitch loop |
 | T10 | **GB mode** | A DMG and a CGB cartridge | "Game Boy Game Pak"; 160x144 picture at (40, 8); L/R do nothing | GB geometry; L/R masking |
-| T11 | **Power cycle / cartridge swap** | Hold the console's Reset button, swap the cartridge, release. Also tap B+X+Start | The GBA cold-boots with the new cartridge; no hang | teardown order (interrupt masked before touching the device) |
+| T11 | **Power cycle / cartridge swap** | Hold the console's Reset button, swap the cartridge, release. Also tap B+X+Start, and choose Reset in the menu. Then, with a cartridge whose save you don't need, pull it out during play and put it back. To repeat that, play for more than a minute first: after three power cuts in a row that came sooner, the program stops watching the cartridge until you start it again | The GBA cold-boots with the new cartridge; no hang. After a tap or the menu's Reset it is off for at least a second. Pulled out: "Cartridge out. Put one in to start." at once. Put back: it starts by itself, and the menu says "cart 1". If a game ever restarts although nobody touched the cartridge, that is a false alarm (after three quick ones in a row, the game plays on): note the "cart" count and try a build with `GBP_CFLAGS=-DGBP_CART_WATCH=0` | teardown order (interrupt masked before touching the device); CONTROL bit 1 during play |
 | T12 | **Sleep** | A GBA game with a sleep feature | Menu: "sleep 1"; the game wakes at once | status bit 4 meaning; the 0x0304/0x0300 wake write |
-| T13 | **Rumble** | Settings → Controls → Rumble = On (the default), a GameCube controller with a motor, and a game with Game Boy Player rumble: Pokémon Pinball: Ruby & Sapphire, Super Mario Advance 4, Mario & Luigi: Superstar Saga, Drill Dozer | The game shows the Game Boy Player logo at start-up; the menu (X) then says "rumble ready"; the controller shakes and stops with the game, and never sticks on. Hz, T and R as in T5 | logo colours as the hardware delivers them; link word layout; CONTROL bit 7 / SIOCTL bit 7 handshake |
+| T13 | **Rumble** | Settings → Controls → Rumble = On (the default), a GameCube controller with a motor, and a game with Game Boy Player rumble: Pokémon Pinball: Ruby & Sapphire, Super Mario Advance 4, Mario & Luigi: Superstar Saga, Drill Dozer. Play with the controller in port 1, then in port 2. While it shakes, plug something into the Game Boy Player's link port (note what), then unplug it | The game shows the Game Boy Player logo at start-up; the menu (X) then says "rumble ready"; the controller shakes and stops with the game in both ports, and never sticks on. Plugging something in stops it at once; unplugged, "rumble ready" and the shaking come back. Hz, T and R as in T5 | logo colours as the hardware delivers them; link word layout; CONTROL bit 7 / SIOCTL bit 7 handshake; CONTROL bit 6 meaning something on the link port |
 | T14 | **Exit and relaunch** with the GBA left running (`gbp_detach`) | Exit, start Open GameBoy Player again | Record whether the game resumes or the GBA reboots | power-edge semantics |
 
 ## Sound output
@@ -58,7 +59,7 @@ The third status line in the in-game menu (X) reads, for example,
 | A4 | **No false notes** | `tone-30000`, against `old-tone-30000` | New: much quieter than the old build's whistle (about 10 dB), but not silent | filtering of treble above hearing |
 | A5 | **Steady buffer** | Play 30 minutes. Note Buf every 10 minutes | Within about 10 ms of 42 ms throughout; Gaps 0 | clock matching |
 | A6 | **Low buffer** | Sound buffer = Low, 10 minutes | Buf about 26 ms; Gaps 0 | the smaller safety margin |
-| A7 | **Interruptions** | Open and close the menu 10 times; power off and on; hold Reset and swap cartridges; sleep and wake a game | Sound returns each time within a second, with no loud pop or stuck note | stop and restart |
+| A7 | **Interruptions** | Open and close the menu 10 times; power off and on; hold Reset and swap cartridges; sleep and wake a game | Sound returns each time within a second of the picture, with no loud pop or stuck note | stop and restart |
 | A8 | **Left and right** | A game or test ROM with stereo sound; Swap left/right off | Left is left | channel order through ARAM |
 | A9 | **Exit** | Exit to Swiss, then start a commercial game | The game's own sound works | leaving the DSP and ARAM usable |
 
@@ -112,7 +113,7 @@ run in Dolphin and an emulated CPU. V1 to V4 can be repeated in SameBoy GC with 
 | V3 | **Sharp bilinear** | Filter = None, Scaler = Sharp bilinear, Screen size = Default, then Full | Pixels of even width with thin soft edges; frame rate as with Area | fill rate |
 | V4 | **Switching** | Step through every Filter and Scaler with a game running, twice | No black, torn or garbled picture; no "Video memory full" | texture memory reuse |
 | V5 | **Decoder** | Play 10 minutes, no filter. Watch for wrong pixels; note T, R, resyncs and Gaps | No stray 8-pixel or 4-line blocks; no clicks; counters not climbing | cache prefetch beside live DMA. **The main risk** |
-| V6 | **CPU picture writer** | Picture writer = CPU, 5 minutes, menu opened and closed | Picture identical to before, no stray lines | the cache-line clears in `colour.c` |
+| V6 | **CPU picture writer** | Picture writer = CPU, 5 minutes, menu opened and closed | Picture identical to before, no stray lines | the cache-line clears in `colour.c` and `cpu_draw.c` |
 
 ```
 V1 pass/fail:   fps __   seam at 640? __
@@ -121,6 +122,38 @@ V3 pass/fail:   fps __   with Area: fps __
 V4 pass/fail:   which setting:
 V5 pass/fail:   T__ R__ resyncs__ Gaps__
 V6 pass/fail:
+```
+
+## Fixes after v0.2.0
+
+These faults were found and fixed with a simulated Game Boy Player in Dolphin.
+
+| # | Test | How | Pass | Risk it covers |
+|---|---|---|---|---|
+| F1 | **Colour profile Off at start-up** | Colour profile = Off, Exit, start again, open the menu | Normal picture and a readable menu. v0.2.0: black picture, white menu | the profile's default values |
+| F2 | **Integer scale in 240p** | 240p, Integer scale = 3x | The whole picture; the setting reads *3x (1x fits)*. v0.2.0: only the middle of it | the zoom limit |
+| F3 | **L + R in a GBA game** | A GBA game: hold L + R, then R + Z. With SuperFW, L + R + Start in a game | The game gets them and our menu stays shut; SuperFW's opens, also while our Reset is being let go. X opens ours. With a Game Boy cartridge, L + R still opens ours | which mode the GBA is in |
+| F4 | **Speed check** | Speed check = On. A game that slows down, from the flash cart's RAM and then from its flash, at the same spot | The Cartridge number drops when the game does, and differs between the two if the cart is at fault. GameCube stays OK, also after pressing Reset in the menu, holding the console's Reset button, and changing a setting and leaving the menu | telling a slow cartridge from a slow player |
+| F5 | **Menu with the CPU picture writer** | Picture writer = CPU, 480p, Speed check = On, menu open for 20 seconds, close it | GameCube OK | the CPU draws picture and menu within one refresh. **Unknown on hardware** |
+| F6 | **BT.709** | Display preset = Component to HDTV, or Colour space = BT.709 | White and grey have no green tint; colours as on other devices, and much as with Picture writer = CPU. Pure red, green and magenta are a little off without it | the new colour stages; the first one starts from a preset PREV register |
+| F7 | **Even scrolling** | High-Fidelity, Interpolation = Off, display lock off. A game that scrolls steadily, 20 seconds. Exit and start again, five times | Steady but for a small jerk every few seconds at most. *Skip* in the menu's counters goes up by 2 a minute or less at 59.73 Hz. Then the same with Picture writer = CPU and Interpolation = On. v0.2.0: at some starts, several jerks a second | `GBP_FRAME_SETTLE_US` (3 ms) must be more than the real jitter. **Unknown on hardware**: see F8 |
+| F8 | **Jitter** | Speed check = On, a game running for a minute, then open the menu and photograph the *Jitter* line. In 240p and 480p, with each Picture writer | The first two numbers add up to well under the third | the settle time above, which is a guess until this is known |
+| F9 | **N64 pad** | Only an N64 pad connected from the start, any port. Every button; C left; then a GameCube pad plugged into another port while running; then pull the N64 pad out while holding a direction | All buttons arrive (Z is Select), C left opens the menu, and the GameCube pad works without a restart. v0.2.0: neither did. Pulled out, the N64 pad's direction stops | starting pads through `GBAInit()`. Dolphin has no N64 pads |
+| F10 | **GBA as controller** | A GBA on the link cable, no cartridge in it, switched on while a game runs; then off and on again | Its screen says *Open GameBoy Player* and its port. All ten buttons arrive, L and R the right way round; in a Game Boy game L + R opens the menu | the link program beside the Game Boy Player |
+| F11 | **Speed check in a Game Boy game** | Speed check = On, a Game Boy game that blanks its screen between places, such as going through a door. Look at both lines just after it | Either nothing happens, or *Cartridge: measuring* shows for a second. Note which. The GameCube line never says lost | whether the pictures stop while a Game Boy game has its screen off. **Unknown on hardware** |
+
+```
+F1 pass/fail:
+F2 pass/fail:
+F3 pass/fail:   GBA game __  SuperFW __  Game Boy __
+F4 game and spot:            RAM ____/60  flash ____/60   GameCube line:
+F5 pass/fail:   GameCube line:
+F6 pass/fail:
+F7 pass/fail:   Skip after a minute: __ __ __ __ __   with the CPU writer and Interpolation = On: __ __ __ __ __
+F8 jitter:      240p GX ____ + ____   240p CPU ____ + ____   480p GX ____ + ____   480p CPU ____ + ____
+F9 pass/fail:   N64 pad __  late GameCube pad __  pulled out while held __
+F10 pass/fail:
+F11 pass/fail:  what the lines said after a blank screen:
 ```
 
 ## Display lock

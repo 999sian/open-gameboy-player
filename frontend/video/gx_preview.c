@@ -16,6 +16,7 @@
 #include "gx.h"
 #include "state.h"
 #include "colour.h"
+#include "preview_matrix.h"
 
 static void *displist[2];
 static uint32_t dispsize[2];
@@ -214,68 +215,47 @@ void GXPreviewDrawRect(GXTexObj texobj[3], rect_t dst_rect, rect_t src_rect)
 }
 
 /*
- * libgcfrontend: the profile's matrix followed by colour.c's compensation.
- * Each plane p adds C_p + (K_p - C_p) * t_p to the output (the TEV stages
- * below), so the matrix column is (K_p - C_p) / 255 and the offset
- * sum(C_p) / 255. Re-encode the product with K in [0, 255] and the
- * offsets summing as before.
+ * libgcfrontend: the profile's matrix followed by colour.c's compensation, in
+ * place of the first display list's three stages (preview_matrix.h).
  */
-static GXColorS10 post_color[3];
-static GXColor post_kcolor[4];
-
-static int16_t *s10(GXColorS10 *c, int ch) { return ch == 0 ? &c->r : ch == 1 ? &c->g : &c->b; }
-static uint8_t *u8c(GXColor *c, int ch)    { return ch == 0 ? &c->r : ch == 1 ? &c->g : &c->b; }
-
-static void compose_post(const float post[3][3])
+static void set_post_stages(const float (*post)[3])
 {
-	GXColorS10 *c0 = color[state.input_matrix];
-	GXColor *k0 = kcolor[state.input_matrix];
-	float m[3][3], off[3] = { 0, 0, 0 };
+	const GXColorS10 *c = color[state.input_matrix];
+	const GXColor *k = kcolor[state.input_matrix];
+	/* What the profile's own stages make: C0 + K0 red + (K1 - C1) green +
+	 * (K2 - C2) blue, C0 cancelling C1 and C2. */
+	const float profile[3][3] = {
+		{ k[0].r, k[1].r - c[1].r, k[2].r - c[2].r },
+		{ k[0].g, k[1].g - c[1].g, k[2].g - c[2].g },
+		{ k[0].b, k[1].b - c[1].b, k[2].b - c[2].b },
+	};
+	float m[3][3];
+	for (int i = 0; i < 3; i++)
+		for (int j = 0; j < 3; j++)
+			m[i][j] = (post[i][0] * profile[0][j] + post[i][1] * profile[1][j] + post[i][2] * profile[2][j]) / 255.f;
 
-	for (int p = 0; p < 3; p++)
-		for (int ch = 0; ch < 3; ch++) {
-			m[p][ch] = (*u8c(&k0[p], ch) - *s10(&c0[p], ch)) / 255.f;
-			off[ch] += *s10(&c0[p], ch) / 255.f;
-		}
-
-	for (int ch = 0; ch < 3; ch++) {
-		float col[3], lo[3], hi[3], c[3];
-		float o = post[ch][0] * off[0] + post[ch][1] * off[1] + post[ch][2] * off[2];
-		int target = (int)lrintf(o * 255.f), sum = 0;
-		for (int p = 0; p < 3; p++) {
-			col[p] = post[ch][0] * m[p][0] + post[ch][1] * m[p][1] + post[ch][2] * m[p][2];
-			lo[p] = ceilf(-255.f * col[p]);
-			hi[p] = floorf(255.f - 255.f * col[p]);
-			if (lo[p] < -1024.f) lo[p] = -1024.f;
-			if (hi[p] > 1023.f) hi[p] = 1023.f;
-			c[p] = 0.f < lo[p] ? lo[p] : 0.f > hi[p] ? hi[p] : 0.f;
-			sum += (int)c[p];
-		}
-		int diff = target - sum;
-		for (int p = 0; p < 3 && diff; p++) {
-			int room = diff > 0 ? (int)(hi[p] - c[p]) : (int)(lo[p] - c[p]);
-			int d = diff > 0 ? (diff < room ? diff : room) : (diff > room ? diff : room);
-			c[p] += d;
-			diff -= d;
-		}
-		for (int p = 0; p < 3; p++) {
-			int k = (int)lrintf(255.f * col[p] + c[p]);
-			*s10(&post_color[p], ch) = (int16_t)c[p];
-			*u8c(&post_kcolor[p], ch) = k < 0 ? 0 : k > 255 ? 255 : k;
-		}
-	}
+	preview_matrix_t t;
+	PreviewMatrix(&t, m);
+	GX_SetTevColorS10(GX_TEVPREV, (GXColorS10){ t.offset[0], t.offset[1], t.offset[2] });
 	for (int p = 0; p < 3; p++) {
-		post_color[p].a = c0[p].a;
-		post_kcolor[p].a = k0[p].a;
+		GX_SetTevColorS10(GX_TEVREG0 + p, (GXColorS10){ t.a[p][0], t.a[p][1], t.a[p][2] });
+		GX_SetTevKColor(GX_KCOLOR0 + p, (GXColor){ t.b[p][0], t.b[p][1], t.b[p][2] });
 	}
-	post_kcolor[3] = k0[3];
+
+	GX_SetTevOrder(GX_TEVSTAGE0, GX_TEXCOORD0, GX_TEXMAP1, GX_COLOR_NULL);
+	GX_SetTevKColorSel(GX_TEVSTAGE0, GX_TEV_KCSEL_K1);
+	GX_SetTevColorIn(GX_TEVSTAGE0, GX_CC_C1, GX_CC_KONST, GX_CC_TEXC, GX_CC_CPREV);
+	GX_SetTevColorOp(GX_TEVSTAGE0, GX_TEV_ADD, GX_TB_ZERO, GX_CS_SCALE_2, GX_FALSE, GX_TEVPREV);
+
+	GX_SetTevOrder(GX_TEVSTAGE1, GX_TEXCOORD0, GX_TEXMAP0, GX_COLOR_NULL);
+	GX_SetTevKColorSel(GX_TEVSTAGE1, GX_TEV_KCSEL_K0);
+	GX_SetTevColorIn(GX_TEVSTAGE1, GX_CC_C0, GX_CC_KONST, GX_CC_TEXC, GX_CC_CPREV);
+	/* The third, blue, is the same. */
 }
 
 void GXPreviewAllocState(void)
 {
 	const float (*post)[3] = ColourGXCompensation();
-	if (post)
-		compose_post(post);
 	Mtx44 projection;
 	guOrtho(projection,
 		-screen.y - screen.h / 2., screen.y + screen.h / 2.,
@@ -316,8 +296,8 @@ void GXPreviewAllocState(void)
 
 		GX_SetTevSwapModeTable(GX_TEV_SWAP0, GX_CH_RED, GX_CH_GREEN, GX_CH_BLUE, GX_CH_ALPHA);
 
-		GXColorS10 *colorptr = post ? post_color : color[state.input_matrix];
-		GXColor *kcolorptr = post ? post_kcolor : kcolor[state.input_matrix];
+		GXColorS10 *colorptr = color[state.input_matrix];
+		GXColor *kcolorptr = kcolor[state.input_matrix];
 
 		GX_SetTevColorS10(GX_TEVREG0, colorptr[GX_CH_RED]);
 		GX_SetTevColorS10(GX_TEVREG1, colorptr[GX_CH_GREEN]);
@@ -352,8 +332,8 @@ void GXPreviewAllocState(void)
 
 		GX_SetTevSwapModeTable(GX_TEV_SWAP0, GX_CH_RED, GX_CH_GREEN, GX_CH_BLUE, GX_CH_ALPHA);
 
-		GXColorS10 *colorptr = post ? post_color : color[state.input_matrix];
-		GXColor *kcolorptr = post ? post_kcolor : kcolor[state.input_matrix];
+		GXColorS10 *colorptr = color[state.input_matrix];
+		GXColor *kcolorptr = kcolor[state.input_matrix];
 
 		GX_SetTevColorS10(GX_TEVREG0, colorptr[GX_CH_RED]);
 		GX_SetTevColorS10(GX_TEVREG1, colorptr[GX_CH_GREEN]);
@@ -381,6 +361,9 @@ void GXPreviewAllocState(void)
 		GX_SetTevColorOp(GX_TEVSTAGE2, GX_TEV_ADD, GX_TB_ZERO, GX_CS_SCALE_1, GX_TRUE, GX_TEVPREV);
 		GX_SetTevDirect(GX_TEVSTAGE2);
 	}
+
+	if (post)
+		set_post_stages(post);
 
 	GX_ClearVtxDesc();
 	GX_SetVtxDesc(GX_VA_POS, GX_DIRECT);

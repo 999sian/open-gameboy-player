@@ -33,6 +33,9 @@ void FrontendFreeSource(void);
 
 /* SM_DEFAULT, SM_NORMAL, SM_FULL or SM_STRETCH (see state.h). */
 void FrontendSetScreenMode(unsigned mode);
+/* The most whole lines per source pixel, up to `want`, that show all of the
+ * picture in this video mode. */
+unsigned FrontendWholeScale(unsigned want);
 
 /* Per frame: DrawStart, write the source texture, DrawFrame, DrawEnd. */
 void FrontendDrawStart(void);

@@ -9,6 +9,7 @@
 #ifndef GBI_STATE_H
 #define GBI_STATE_H
 
+#include <stdbool.h>
 #include <stdint.h>
 
 #define KEY_QUIT     0x01
@@ -155,7 +156,8 @@ typedef struct {
 	} current;
 } state_t;
 
-extern state_t default_state, state;
+extern const state_t default_state;
+extern state_t state;
 
 enum {
 	SM_DEFAULT = 0,

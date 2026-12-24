@@ -113,11 +113,22 @@
 /* Power: read CONTROL at GBP_REG_CONTROL, then write. [confirmed] */
 #define GBP_POWER_ON(v)          (((v) & 0xE7u) | 0x0Cu)  /* supply on, device IRQ unmasked */
 #define GBP_POWER_OFF(v)         (((v) & 0xE3u) | 0x10u)  /* supply off, device IRQ masked */
-/* How long gbp_reset() holds the power off. GBI keeps it off for as long as
- * the Reset button or B+X+Start is held. [guess: tune on hardware] */
+/* The shortest time the power stays off, whatever cut it. [Start-up Disc:
+ * more than 1000 ms] */
 #ifndef GBP_RESET_OFF_MS
-#define GBP_RESET_OFF_MS         300u
+#define GBP_RESET_OFF_MS         1000u
 #endif
+/* A cartridge that was just put in gets power once it has been there for this
+ * long without a break. [Start-up Disc: 61 ticks of 5 ms] */
+#define GBP_CART_SETTLE_MS       305u
+/* A cartridge change while the GBA is on cuts the power. 0 turns that off, to
+ * try if a game restarts by itself although its cartridge is in. */
+#ifndef GBP_CART_WATCH
+#define GBP_CART_WATCH           1
+#endif
+/* How long such a change must last to count. Some cartridges may use the line
+ * behind GBP_CTRL_CART for interrupts. [our choice] */
+#define GBP_CART_STEADY_MS       20u
 
 /* ---- KEYPAD (16-bit, 1 = pressed) [confirmed; confirmed-hw] ----------- */
 /* GBA KEYINPUT order, except that L and R are swapped (L = bit 8). */
@@ -206,11 +217,20 @@
 #define GBP_FRAME_HZ             (16777216.0 / 280896.0)
 
 /* ---- Link tunnel protocol words (GBA side) [confirmed] ----------------
- * The rumble words are gbp_rumble.c's. */
+ * The rumble greeting is gbp_rumble.c's. The words after it hold a command
+ * number (bits 28-31), data (4-27) and a check digit (0-3): the XOR of the
+ * other seven hex digits. [Start-up Disc] */
 #define GBP_RUMBLE_POLL          0x30000003u
-#define GBP_RUMBLE_REPLY_STOP    0x40000004u
-#define GBP_RUMBLE_REPLY_ON      0x40000026u
-#define GBP_RUMBLE_REPLY_HARD    0x40000015u
+#define GBP_RUMBLE_REPLY         0x4u       /* the answer's command number */
+/* The answer's data: two bits for each controller port, port 1's (here 0)
+ * lowest. The upper 16 bits are ignored. [Start-up Disc] GBATEK only has port
+ * 1's words: 40000004, 40000015 and 40000026. */
+#define GBP_RUMBLE_MOTOR(word, port) ((word) >> (4 + 2 * (port)) & 3u)
+/* Not in the order of gbp_motor_t. */
+#define GBP_RUMBLE_MOTOR_STOP    0u
+#define GBP_RUMBLE_MOTOR_HARD    1u         /* hard stop */
+#define GBP_RUMBLE_MOTOR_ON      2u
+#define GBP_RUMBLE_MOTOR_KEEP    3u         /* no command: it stays as it was */
 /* Multiboot length word: (length rounded up to 16) / 4 - 100. */
 #define GBP_MULTIBOOT_LENGTH_WORD(len) ((((len) + 15u) & ~15u) / 4u - 100u)
 

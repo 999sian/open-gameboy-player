@@ -23,8 +23,11 @@
 #include <stdlib.h>
 #include <string.h>
 #include <gccore.h>
+#include "cache_block.h"
 #include "colour.h"
+#include "fit_scale.h"
 #include "frontend.h"
+#include "preview_matrix.h"
 #include "state.h"
 #include "tables.h"
 #include "video.h"
@@ -71,25 +74,6 @@ static void ycc_matrix(int out, float m[3][3])
 	m[0][0] = kr; m[0][1] = kg; m[0][2] = kb;
 	m[1][0] = -kr / (2.f * (1.f - kb)); m[1][1] = -kg / (2.f * (1.f - kb)); m[1][2] = .5f;
 	m[2][0] = .5f; m[2][1] = -kg / (2.f * (1.f - kr)); m[2][2] = -kb / (2.f * (1.f - kr));
-}
-
-static void invert3(const float a[3][3], float r[3][3])
-{
-	float det = a[0][0] * (a[1][1] * a[2][2] - a[1][2] * a[2][1]) -
-	            a[0][1] * (a[1][0] * a[2][2] - a[1][2] * a[2][0]) +
-	            a[0][2] * (a[1][0] * a[2][1] - a[1][1] * a[2][0]);
-	for (int i = 0; i < 3; i++)
-		for (int j = 0; j < 3; j++) {
-			int i1 = (j + 1) % 3, i2 = (j + 2) % 3, j1 = (i + 1) % 3, j2 = (i + 2) % 3;
-			r[i][j] = (a[i1][j1] * a[i2][j2] - a[i1][j2] * a[i2][j1]) / det;
-		}
-}
-
-static void mul3(const float a[3][3], const float b[3][3], float r[3][3])
-{
-	for (int i = 0; i < 3; i++)
-		for (int j = 0; j < 3; j++)
-			r[i][j] = a[i][0] * b[0][j] + a[i][1] * b[1][j] + a[i][2] * b[2][j];
 }
 
 static float hlg_oetf(float e)
@@ -160,23 +144,11 @@ static void build_lut(void)
 
 /* ---- GX compensation for YCC709 -------------------------------------- */
 
-static float comp[3][3];
 static bool comp_on;
 
 const float (*ColourGXCompensation(void))[3]
 {
-	return comp_on ? (const float (*)[3])comp : NULL;
-}
-
-static void build_comp(void)
-{
-	/* RGB'' = M601^-1 * M709 * RGB': the copy engine's BT.601 then
-	 * produces BT.709 codes (the limited-range scaling is the same). */
-	float m601[3][3], m709[3][3], inv[3][3];
-	ycc_matrix(OUT_601, m601);
-	ycc_matrix(OUT_709, m709);
-	invert3(m601, inv);
-	mul3(inv, m709, comp);
+	return comp_on ? Preview709(state.output_gamma) : NULL;
 }
 
 /* ---- Setup ----------------------------------------------------------- */
@@ -207,8 +179,6 @@ bool ColourSetup(int colourspace, int chroma_location, bool cpu, bool r_high)
 	}
 
 	comp_on = !need_cpu && colourspace == CSPACE_YCC709;
-	if (comp_on)
-		build_comp();
 	return comp_on != was_comp;
 }
 
@@ -270,14 +240,7 @@ static bool layout(unsigned w, unsigned h)
 	/* XFB pixels per line for square pixels on screen (screen and
 	 * viewport as the GX path sees them). */
 	float aspect = (float)screen.h * viewport.w / ((float)viewport.h * screen.w);
-	unsigned sy = h ? xfbh / h : 1;
-	if (state.scaled && state.scaled < sy)
-		sy = state.scaled;
-	for (; sy > 1; sy--)
-		if (lrintf(w * sy * aspect) <= (long)fbw)
-			break;
-	if (!sy)
-		sy = 1;
+	unsigned sy = FitWholeScale(state.scaled ? state.scaled : xfbh, w, h, xfbh, fbw, aspect);
 
 	unsigned pw = lrintf(w * sy * aspect);
 	if (pw > fbw)
@@ -467,21 +430,10 @@ static void fill(uint32_t *out, unsigned words, uint32_t word)
 
 /* ---- Whole lines ----------------------------------------------------- */
 
-/* The frame is written from end to end and is far bigger than the cache.
- * dcbz makes each 32-byte cache line without reading the old frame's from
- * memory first. It needs whole lines of cached memory: an XFB is both (its
- * width is padded to 16 pixels, and FrontendCPUFrame gives the cached
- * address). The FPU moves 8 bytes at a time. */
-#ifdef __PPC__
-#define CACHE_WORDS 8
-typedef struct { double d[4]; } __attribute__((may_alias)) block_t;
-
-static inline void new_block(block_t *b)
-{
-	__asm__ volatile ("dcbz 0,%1" : "=m" (*b) : "r" (b));
-}
-#endif
-
+/* The frame is written from end to end and is far bigger than the cache, so
+ * its lines are made without reading the old ones (cache_block.h). An XFB is
+ * whole cache lines (its width is padded to 16 pixels), and
+ * FrontendCPUFrame gives the cached address. */
 static void start_line(uint32_t *line, unsigned words)
 {
 #ifdef __PPC__

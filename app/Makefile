@@ -54,7 +54,8 @@ libgbp:
 
 gcfrontend:
 	@$(MAKE) --no-print-directory -C $(GCF) GCF_BUILD=$(CURDIR)/$(BUILD)/gcfrontend/obj \
-		GCF_LIBDIR=$(CURDIR)/$(BUILD)/gcfrontend GCF_OPT='$(OPT)' GBA_TITLE='Open GameBoy Player'
+		GCF_LIBDIR=$(CURDIR)/$(BUILD)/gcfrontend GCF_OPT='$(OPT)' GBA_TITLE='Open GameBoy Player' \
+		GBA_MENU='L + R: menu (GB/GBC games)'
 
 HOSTCC ?= cc
 test:
@@ -62,6 +63,35 @@ test:
 	$(HOSTCC) -O1 -g -std=c11 -Wall -Wextra -Werror -fsanitize=address,undefined \
 		-Isource -I$(LIBGBP)/include -o $(BUILD)/host/frame_queue_test tests/frame_queue_test.c
 	$(BUILD)/host/frame_queue_test
+	$(HOSTCC) -O1 -g -std=c11 -Wall -Wextra -Werror -fsanitize=address,undefined \
+		-Isource -o $(BUILD)/host/speed_check_test tests/speed_check_test.c
+	$(BUILD)/host/speed_check_test
+	$(HOSTCC) -O1 -g -std=c11 -D_DEFAULT_SOURCE -Wall -Wextra -Wno-missing-field-initializers -Werror \
+		-fsanitize=address,undefined -Itests/console -Isource -I$(LIBGBP)/include \
+		$(foreach dir,video input ui settings gba,-I$(GCF)/$(dir)) -o $(BUILD)/host/keys_test \
+		tests/keys_test.c source/keys.c $(GCF)/input/socd.c
+	$(BUILD)/host/keys_test
+	$(HOSTCC) -O1 -g -std=c11 -D_DEFAULT_SOURCE -Wall -Wextra -Wno-missing-field-initializers -Wno-multichar \
+		-Wno-unused-parameter -Werror -fsanitize=address,undefined -Itests/console -Isource -I$(LIBGBP)/include \
+		$(foreach dir,video input ui settings gba,-I$(GCF)/$(dir)) -o $(BUILD)/host/pads_test \
+		tests/pads_test.c source/keys.c $(GCF)/input/input.c $(GCF)/input/gba.c $(GCF)/input/socd.c \
+		$(GCF)/video/state.c
+	$(BUILD)/host/pads_test
+	$(HOSTCC) -O1 -g -std=c11 -D_DEFAULT_SOURCE -Wall -Wextra -Wno-missing-field-initializers -Werror \
+		-fsanitize=address,undefined -Itests/console -Isource -I$(LIBGBP)/include \
+		$(foreach dir,video input ui settings audio,-I$(GCF)/$(dir)) -o $(BUILD)/host/session_test \
+		tests/session_test.c source/session.c $(GCF)/settings/tables.c \
+		$(LIBGBP)/src/gbp_codec.c $(LIBGBP)/src/gbp_interp.c -lm
+	$(BUILD)/host/session_test
+	$(HOSTCC) -O1 -g -std=c11 -Wall -Wextra -Werror -fsanitize=address,undefined \
+		-Isource -I$(LIBGBP)/include -o $(BUILD)/host/pad_motors_test tests/pad_motors_test.c
+	$(BUILD)/host/pad_motors_test
+	$(HOSTCC) -O1 -g -std=gnu11 -Wall -Wextra -Werror -Wno-unused-parameter -fsanitize=address,undefined \
+		-DGBP_SIMULATE=1 -Itests/host -Isource $(foreach dir,video ui settings audio,-I$(GCF)/$(dir)) \
+		-I$(LIBGBP)/tests/host -I$(LIBGBP)/include -I$(LIBGBP)/src \
+		-o $(BUILD)/host/session_power_test tests/session_power_test.c source/session.c $(GCF)/settings/tables.c \
+		$(LIBGBP)/tests/host/console.c $(wildcard $(LIBGBP)/src/*.c) -lm -lpthread
+	$(BUILD)/host/session_power_test
 
 clean:
 	@echo clean ...

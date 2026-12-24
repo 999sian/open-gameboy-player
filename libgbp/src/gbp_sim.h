@@ -8,7 +8,8 @@
  * mode picture sits centred in a plain border (L or R "stretches" it, as the
  * GBA does, if they are passed through), the sound is a 440 Hz tone while A
  * is held, and holding B for two seconds puts the GBA to sleep until the
- * driver sends the wake combination.
+ * driver sends the wake combination. Holding Select for two seconds takes
+ * the cartridge out for three.
  *
  * This Source Code Form is subject to the terms of the Mozilla Public
  * License, v. 2.0. If a copy of the MPL was not distributed with this
@@ -20,9 +21,21 @@
 #ifndef GBP_SIM_H
 #define GBP_SIM_H
 
+#include <stdbool.h>
 #include <stdint.h>
 
 void gbp_sim_read(uint32_t offset, uint8_t *buf, uint32_t len);
 void gbp_sim_write(uint32_t offset, const uint8_t *buf, uint32_t len);
+
+/* What the tests change while it runs. All zero: a cartridge in the slot,
+ * nothing on the link port. */
+typedef struct {
+	bool no_cart;
+	bool link_port;
+	bool no_video;        /* on, but it sends no picture */
+	uint32_t motor_reply; /* GBP_SIMULATE=3: the game's answer to every motor
+	                       * question (0: port 1's motor, every other second) */
+} gbp_sim_hooks_t;
+extern gbp_sim_hooks_t gbp_sim_hooks;
 
 #endif /* GBP_SIM_H */

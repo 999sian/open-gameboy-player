@@ -11,6 +11,7 @@ Free, open-source software for the Game Boy Player on the Nintendo GameCube. It 
 - Filters, colour profiles, frame interpolation and presets for common scalers
 - Input viewer, frame counter and live diagnostics
 - Import of Game Boy Interface `.cli` files
+- GameCube and N64 controllers, or a Game Boy Advance on a link cable
 
 ## Install
 
@@ -26,7 +27,8 @@ It plays cartridges, including flash carts. It can't run ROM files from the Game
 |---|---|
 | A, B, L, R, Start, D-pad or stick | the same GBA buttons |
 | Z or Y | Select |
-| X, L + R, or R + Z | menu (the game keeps running) |
+| X (C left on an N64 pad) | menu (the game keeps running) |
+| L + R, or R + Z | in Game Boy mode, also the menu; GBA games get these buttons themselves |
 | B + X + Start, or the Reset button | restart the GBA |
 | hold B at power-on | start in 480i if the picture doesn't show |
 
@@ -34,7 +36,9 @@ The [app guide](app/README.md) covers every setting.
 
 ## Reporting a slowdown or freeze
 
-Open the menu and take a photo of the counters under the frame rate, then another a few seconds later. Include the game, the profile, and your cartridge or flash cart.
+Turn on **Speed check** (Settings, Picture page) and play until it slows down. `Cartridge 45/60` with `GameCube OK` means the game or the flash cart is slow, not Open GameBoy Player. If the GameCube line reports lost pictures or sound gaps, please open an issue with a photo of it.
+
+Also open the menu and take a photo of the counters under the frame rate, then another a few seconds later. Include the game, the profile, and your cartridge or flash cart.
 
 ## Build
 

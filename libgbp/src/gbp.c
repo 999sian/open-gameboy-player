@@ -32,6 +32,7 @@
 #include <ogc/timesupp.h>
 
 #include "gbp/gbp.h"
+#include "gbp_power.h"
 #include "gbp_rate.h"
 #include "gbp_sim.h"
 
@@ -42,7 +43,7 @@
 #else
 #define IRQ_TIMEOUT_NS   2000000     /* run a pass anyway after 2 ms */
 #endif
-#define OFF_TIMEOUT_NS   10000000    /* powered off: just watch for requests */
+#define OFF_TIMEOUT_NS   10000000    /* powered off: just watch for requests and cartridges */
 #define LINK_QUEUE       8
 
 static volatile uint16_t *const dsp_reg __attribute__((unused)) = (volatile uint16_t *)0xCC005000;
@@ -57,9 +58,9 @@ static volatile bool quit, power_off_on_exit;
 static gbp_config_t config;
 
 static volatile uint16_t keys;
-static volatile bool power_want = true;
-static bool power_is;
-static volatile uint64_t power_on_at; /* 0 = no reset pending */
+/* Both threads use this, and the service thread can cut in anywhere, so it is
+ * only used with interrupts off. (.supply belongs to the service thread.) */
+static gbp_power_t power;
 static volatile bool link_enabled;
 
 static volatile uint32_t link_tx[LINK_QUEUE];
@@ -339,6 +340,14 @@ static uint64_t now_us(void)
 	return ticks_to_microsecs(gettime());
 }
 
+static void switched(bool on)
+{
+	uint32_t level;
+	_CPU_ISR_Disable(level);
+	gbp_power_switched(&power, now_us(), on);
+	_CPU_ISR_Restore(level);
+}
+
 /* Session start (§1.3): KEYPAD := 0, then the power-on write, then the
  * first pass without waiting, whose re-arm makes the device interrupt. */
 static void power_on(void)
@@ -347,7 +356,7 @@ static void power_on(void)
 	uint8_t v = reg_read8(GBP_REG_CONTROL);
 	stats.control_before_power = v;
 	reg_write8(GBP_REG_CONTROL, (uint8_t)GBP_POWER_ON(v));
-	power_is = true;
+	switched(true);
 	stats.power_ons++;
 	memset(&control, 0, sizeof control);
 	gbp_assembler_reset(&assembler);
@@ -364,7 +373,7 @@ static void power_off(void)
 	irq_enable(false);
 	uint8_t v = reg_read8(GBP_REG_CONTROL);
 	reg_write8(GBP_REG_CONTROL, (uint8_t)GBP_POWER_OFF(v));
-	power_is = false;
+	switched(false);
 	control.powered = false;
 	gbp_rumble_reset(&rumble);
 	logo_frames = 0;
@@ -437,6 +446,8 @@ static void service_pass(void)
 		send = true;
 	} else if (!blocked) {
 		send = gbp_rumble_next(&rumble, now_us(), &word);
+	} else if (rumble.active) {
+		gbp_rumble_blocked(&rumble, now_us());
 	}
 	if (send) {
 		gbp_encode32(line_buf, word);
@@ -502,21 +513,24 @@ static void *service_thread(void *arg)
 	const struct timespec on_timeout = { 0, IRQ_TIMEOUT_NS }, off_timeout = { 0, OFF_TIMEOUT_NS };
 
 	while (!quit) {
-		bool want = power_want;
-		if (power_on_at) {
-			if (gettime() < power_on_at)
-				want = false;
-			else
-				power_on_at = 0;
+		/* A service pass keeps these up to date while the power is on. */
+		if (!power.supply) {
+			control.raw = reg_read8(GBP_REG_CONTROL);
+			control.cart = control.raw & GBP_CTRL_CART;
 		}
-		if (want != power_is) {
+
+		uint32_t level;
+		_CPU_ISR_Disable(level);
+		bool want = gbp_power_step(&power, now_us(), control.cart);
+		_CPU_ISR_Restore(level);
+		if (want != power.supply) {
 			if (want)
 				power_on();
 			else
 				power_off();
 		}
 
-		if (!power_is) {
+		if (!power.supply) {
 			LWP_SemTimedWait(irq_sem, &off_timeout);
 			continue;
 		}
@@ -529,7 +543,7 @@ static void *service_thread(void *arg)
 	}
 
 	irq_enable(false);
-	if (power_off_on_exit && power_is)
+	if (power_off_on_exit && power.supply)
 		power_off();
 	return NULL;
 }
@@ -555,9 +569,7 @@ bool gbp_start(const gbp_config_t *cfg)
 	gbp_rumble_reset(&rumble);
 	logo_frames = 0;
 	keys = 0;
-	power_want = true;
-	power_is = false;
-	power_on_at = 0;
+	gbp_power_start(&power, now_us());
 	quit = false;
 	power_off_on_exit = true;
 
@@ -580,6 +592,8 @@ static void stop(bool off)
 	if (irq_sem == LWP_SEM_NULL)
 		return; /* not started */
 
+	if (off)
+		gbp_set_power(false);
 	if (thread != LWP_THREAD_NULL) {
 		power_off_on_exit = off;
 		quit = true;
@@ -646,37 +660,44 @@ void gbp_set_enhance(bool on)
 	_CPU_ISR_Restore(level);
 }
 
-gbp_motor_t gbp_get_motor(bool *connected)
+gbp_motors_t gbp_get_motors(void)
 {
 	uint32_t level;
 	_CPU_ISR_Disable(level);
-	gbp_motor_t motor = rumble.motor;
-	if (connected)
-		*connected = rumble.connected;
+	gbp_motors_t snapshot = rumble.motors;
 	_CPU_ISR_Restore(level);
-	return motor;
+	return snapshot;
 }
 
 void gbp_set_power(bool on)
 {
-	power_want = on;
-	if (!on)
-		power_on_at = 0;
-	if (irq_sem != LWP_SEM_NULL)
-		LWP_SemPost(irq_sem);
+	uint32_t level;
+	if (irq_sem == LWP_SEM_NULL)
+		return; /* not started */
+	_CPU_ISR_Disable(level);
+	gbp_power_request(&power, now_us(), on);
+	_CPU_ISR_Restore(level);
+	LWP_SemPost(irq_sem);
 }
 
 bool gbp_power(void)
 {
-	return power_want && !power_on_at;
+	return gbp_get_state() == GBP_STATE_ON;
+}
+
+gbp_state_t gbp_get_state(void)
+{
+	uint32_t level;
+	_CPU_ISR_Disable(level);
+	gbp_state_t state = gbp_power_state(&power);
+	_CPU_ISR_Restore(level);
+	return state;
 }
 
 void gbp_reset(void)
 {
-	power_want = true;
-	power_on_at = gettime() + millisecs_to_ticks(GBP_RESET_OFF_MS);
-	if (irq_sem != LWP_SEM_NULL)
-		LWP_SemPost(irq_sem);
+	gbp_set_power(false);
+	gbp_set_power(true);
 }
 
 gbp_control_t gbp_get_control(void)
@@ -694,6 +715,7 @@ void gbp_get_stats(gbp_stats_t *out)
 	uint32_t level;
 	_CPU_ISR_Disable(level);
 	*out = stats;
+	out->cart_cuts = power.cart_cuts;
 	uint64_t now = gettime();
 	out->frame_hz = gbp_rate_read(&frame_rate, now, secs_to_ticks(1));
 	out->audio_hz = gbp_rate_read(&audio_rate, now, secs_to_ticks(1));

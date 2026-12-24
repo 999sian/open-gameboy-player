@@ -48,6 +48,22 @@ typedef struct {
 /* Called for each completed frame. The frame stays valid until
  * GBP_FRAME_RING - 1 more frames have completed (about 50 ms). */
 #define GBP_FRAME_RING 4
+
+/* For programs that draw only the newest frame: if it came less than this
+ * long ago and the one before it hasn't been shown, show that one first.
+ *
+ * The GBA and the display run on their own clocks, so the moment a frame
+ * comes slowly passes the moment one is taken. While the two are close,
+ * jitter makes one frame just miss its draw, which repeats the last one, and
+ * the next just catch it, so that two are waiting. Taking the newest then
+ * loses one, and it happens again and again until the clocks have moved on.
+ * At nearly equal rates that can take hours.
+ *
+ * It has to be longer than the frames' and the draws' jitter together, which
+ * nobody has measured on hardware yet [guess]. Longer costs little: frames
+ * are that much older on average on a display slower than the GBA, and no
+ * older on a faster one, apart from the moments when the clocks pass. */
+#define GBP_FRAME_SETTLE_US 3000
 typedef void (*gbp_frame_cb)(const gbp_frame_t *frame, void *user);
 
 /* Called for each audio block: GBP_AUDIO_FRAMES interleaved stereo s16
@@ -76,8 +92,8 @@ typedef struct {
 	 * GBA's own stretch toggle never runs. */
 	bool gb_lr;
 	/* Answer games that look for a Game Boy Player: press the keys they
-	 * wait for while their logo shows, then ask what the motor should do
-	 * (gbp_get_motor). The link tunnel is in use from then on. */
+	 * wait for while their logo shows, then ask what the motors should do
+	 * (gbp_get_motors). The link tunnel is in use from then on. */
 	bool enhance;
 } gbp_config_t;
 
@@ -85,10 +101,10 @@ typedef struct {
 typedef struct {
 	bool valid;        /* at least one service pass has run since power-on */
 	bool gb_mode;      /* GB or GBC cartridge (the GBA is in GB mode) */
-	bool cart;         /* a Game Pak is inserted */
+	bool cart;         /* a Game Pak is inserted; up to date while off, too */
 	bool powered;
 	bool link_port;    /* something on the link port; the tunnel is blocked */
-	uint8_t raw;       /* CONTROL as read */
+	uint8_t raw;       /* CONTROL as read; up to date while off, too */
 	uint8_t sioctl;    /* SIOCTL as read */
 } gbp_control_t;
 
@@ -102,6 +118,7 @@ typedef struct {
 	uint32_t link_words;  /* words received */
 	uint32_t sleeps;      /* GBA stop-mode notifications answered */
 	uint32_t power_ons;
+	uint32_t cart_cuts;   /* times a cartridge change cut the power */
 	uint32_t logos;       /* Game Boy Player logo frames seen */
 	uint16_t last_status; /* IRQ register, last pass */
 	uint8_t control_before_power; /* CONTROL read just before the last power-on (0x90/0x92 expected) */
@@ -148,17 +165,37 @@ void gbp_set_gb_lr(bool pass);
 void gbp_set_enhance(bool on);
 /* Power switch. Off masks the device interrupt and removes power; on
  * repeats the power-on sequence, so the GBA cold-boots. GBI keeps the power
- * off for as long as the Reset button (or B+X+Start) is held. */
+ * off for as long as the Reset button (or B+X+Start) is held.
+ *
+ * Once off, for whatever reason, the power stays off for GBP_RESET_OFF_MS,
+ * and until a cartridge that was just put in has settled. "On" waits for
+ * that; the call returns at once.
+ *
+ * Taking the cartridge out cuts the power, and so does putting one into an
+ * empty slot. The GBA then comes on again by itself once a cartridge is in.
+ * To have it on with an empty slot, switch it off and on, or gbp_reset().
+ * After three such cuts in a row, each within a minute of power-on, the
+ * cartridge isn't watched any more until the next gbp_start(). */
 void gbp_set_power(bool on);
+/* On, and not waiting to come on. */
 bool gbp_power(void);
-/* Power-cycles the GBA (off for GBP_RESET_OFF_MS). Returns at once. */
+/* Power-cycles the GBA: off and on. */
 void gbp_reset(void);
+
+/* Whether the GBA is on, and if not, why. */
+typedef enum {
+	GBP_STATE_OFF,        /* switched off by the program, or not started */
+	GBP_STATE_ON,
+	GBP_STATE_RESTARTING, /* off for now; comes on by itself */
+	GBP_STATE_NO_CART,    /* the cartridge was taken out; comes on once one is in */
+} gbp_state_t;
+gbp_state_t gbp_get_state(void);
 
 gbp_control_t gbp_get_control(void);
 void gbp_get_stats(gbp_stats_t *out);
-/* What the game wants its motor to do (GBP_MOTOR_STOP unless config.enhance
- * is on and the game uses it). connected may be NULL. */
-gbp_motor_t gbp_get_motor(bool *connected);
+/* What the game wants the motors to do, all four from the same moment (all
+ * GBP_MOTOR_STOP unless config.enhance is on and the game uses them). */
+gbp_motors_t gbp_get_motors(void);
 
 /* Link tunnel. While disabled (the default) CONTROL reports the tunnel as
  * blocked, as GBI does with no link session. Words go out one per pass, only

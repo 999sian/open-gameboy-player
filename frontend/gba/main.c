@@ -5,8 +5,9 @@
  *
  * Copyright (c) 2026 SameBoy GC contributors. MIT licence, see gba/LICENSE.
  *
- * Moved into Open GameBoy Player's shared frontend; the title line is
- * GBA_TITLE, set by the program that embeds it (Makefile TITLE=).
+ * Moved into Open GameBoy Player's shared frontend; the title line and the
+ * menu line are GBA_TITLE and GBA_MENU, set by the program that embeds it
+ * (Makefile TITLE= and MENU=).
  */
 
 #include <stdint.h>
@@ -103,7 +104,7 @@ static void draw_static(void)
 	put_text(1, 1, PAL_TITLE, GBA_TITLE);
 	put_text(1, 7, PAL_DIM, "A, B, Start, Select, D-pad:");
 	put_text(1, 8, PAL_DIM, " the Game Boy buttons");
-	put_text(1, 10, PAL_DIM, "L + R: menu");
+	put_text(1, 10, PAL_DIM, GBA_MENU);
 	put_text(1, 11, PAL_DIM, "L / R: page up / down");
 }
 

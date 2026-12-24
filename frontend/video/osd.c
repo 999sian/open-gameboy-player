@@ -32,7 +32,7 @@
 static int mode = OSD_OFF;
 static char message[80];
 static unsigned message_frames;
-static char status[80], corner[24], info[24];
+static char status[80], corner[24], info[24], report[2][40];
 
 static int viewer = VIEWER_OFF;
 static unsigned viewer_keys;
@@ -93,6 +93,12 @@ void OSDSetCorner(const char *text)
 void OSDSetInfo(const char *text)
 {
 	snprintf(info, sizeof info, "%s", text ? text : "");
+}
+
+void OSDSetReport(const char *first, const char *second)
+{
+	snprintf(report[0], sizeof report[0], "%s", first ? first : "");
+	snprintf(report[1], sizeof report[1], "%s", second ? second : "");
 }
 
 void OSDSetInputViewer(int position)
@@ -219,7 +225,7 @@ void OSDDraw(void)
 	bool show_fps = mode == OSD_FPS && readout[0];
 	const char *movie = show_fps ? info : "";
 	bool show_viewer = viewer != VIEWER_OFF;
-	if (!show_fps && !message_frames && !status[0] && !corner[0] && !show_viewer && !counter_on)
+	if (!show_fps && !message_frames && !status[0] && !corner[0] && !show_viewer && !counter_on && !report[0][0])
 		return;
 
 	/* Inside the title-safe area (about 5% in from each edge): the readout
@@ -243,7 +249,10 @@ void OSDDraw(void)
 		unsigned cs = rate > 0 ? (unsigned)(counter_frames * 100. / rate) : 0;
 		snprintf(text, sizeof text, "%u  %u:%02u.%02u", counter_frames, cs / 6000, cs / 100 % 60, cs % 100);
 		draw_line(x, line, white, text);
+		line += h;
 	}
+	for (int i = 0; i < 2 && report[i][0]; i++, line += h)
+		draw_line(x, line, white, report[i]);
 	if (show_viewer)
 		draw_viewer();
 	if (corner[0])

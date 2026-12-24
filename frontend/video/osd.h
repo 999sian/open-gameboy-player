@@ -47,6 +47,10 @@ void OSDFramesRun(unsigned n);
  * NULL or empty for none. */
 void OSDSetInfo(const char *text);
 
+/* Two more lines under those (Open GameBoy Player's speed check), shown
+ * whatever the setting while the first is set. */
+void OSDSetReport(const char *first, const char *second);
+
 /*
  * Input viewer (GBI SR's --osd-input, gbi-notes/10 §2.6): where it goes
  * (tables.h VIEWER_*), and per source frame the keys that frame got, after

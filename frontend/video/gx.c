@@ -15,6 +15,7 @@
 #include <ogc/machine/asm.h>
 #include <zlib.h>
 #include "gx.h"
+#include "profile.h"
 #include "state.h"
 #include "util.h"
 
@@ -48,6 +49,23 @@ static GXTlutRegion *tlutregion_cb(uint32_t tlut)
 	return &tlutregion[tlut];
 }
 
+/* The display copy re-encodes linear light. */
+static void set_copy_gamma(void)
+{
+	switch (lrintf(state.output_gamma * 10.)) {
+		case 10: GX_SetDispCopyGamma(GX_GM_1_0); break;
+		case 17: GX_SetDispCopyGamma(GX_GM_1_7); break;
+		case 22: GX_SetDispCopyGamma(GX_GM_2_2); break;
+	}
+}
+
+void ProfileCommit(void)
+{
+	GXPreviewFreeState();
+	GXPreviewAllocState();
+	set_copy_gamma();
+}
+
 void GXInit(void)
 {
 	Mtx m;
@@ -65,11 +83,7 @@ void GXInit(void)
 	CAST_SetGQR6(GQR_TYPE_S8,  0);
 	CAST_SetGQR7(GQR_TYPE_S16, 0);
 
-	switch (lrintf(state.output_gamma * 10.)) {
-		case 10: GX_SetDispCopyGamma(GX_GM_1_0); break;
-		case 17: GX_SetDispCopyGamma(GX_GM_1_7); break;
-		case 22: GX_SetDispCopyGamma(GX_GM_2_2); break;
-	}
+	set_copy_gamma();
 
 	for (int i = GX_TEXCOORD0; i < GX_MAX_TEXCOORD; i++)
 		GX_SetTexCoordScaleManually(i, GX_TRUE, 1, 1);

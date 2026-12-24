@@ -24,6 +24,8 @@ static struct {
 	uint16_t keys, last_keys;
 	uint64_t b_since;         /* B held since (sleep trigger) */
 	bool asleep, sleep_pending;
+	uint64_t select_since;    /* Select held since */
+	uint64_t cart_back;       /* the cartridge is out until then */
 	uint16_t wake_seen;       /* last KEYPAD line of a wake write */
 	bool stretch;
 	int sx, sy;               /* the square */
@@ -33,6 +35,8 @@ static struct {
 	uint8_t sio_step;
 	uint32_t word;            /* the reply */
 } sim = { .sx = 70, .sy = 60, .control = 0x90 };
+
+gbp_sim_hooks_t gbp_sim_hooks;
 
 #ifndef GBP_SIM_PPM
 #define GBP_SIM_PPM 0
@@ -149,7 +153,8 @@ static void sio_word(uint32_t word)
 	if (!sim.unlocked)
 		return;
 	if (sim.sio_step == 12 && word == 0x30000003) {
-		sim.word = elapsed_us() / 1000000 & 1 ? 0x40000026 : 0x40000004;
+		sim.word = gbp_sim_hooks.motor_reply ? gbp_sim_hooks.motor_reply :
+			elapsed_us() / 1000000 & 1 ? 0x40000026 : 0x40000004;
 	} else if (sim.sio_step < 12 && word == expect[sim.sio_step]) {
 		sim.word = reply[sim.sio_step++];
 	} else {
@@ -174,7 +179,7 @@ static uint16_t irq_status(void)
 
 	uint64_t us = elapsed_us();
 	uint64_t chunks = us * 2389 / 1000000, blocks = us * 4096 / 1000000;
-	if (chunks > sim.chunks) status |= GBP_IRQ_VIDEO;
+	if (chunks > sim.chunks && !gbp_sim_hooks.no_video) status |= GBP_IRQ_VIDEO;
 	if (blocks > sim.blocks) status |= GBP_IRQ_AUDIO;
 	/* Far behind (the simulation was starved): skip ahead. */
 	if (chunks > sim.chunks + 400) sim.chunks = (uint32_t)chunks / 40 * 40;
@@ -184,7 +189,11 @@ static uint16_t irq_status(void)
 
 static uint8_t control_read(void)
 {
-	uint8_t c = (uint8_t)(sim.control | GBP_CTRL_CART);
+	uint8_t c = sim.control;
+	if (!gbp_sim_hooks.no_cart && gettime() >= sim.cart_back)
+		c |= GBP_CTRL_CART;
+	if (gbp_sim_hooks.link_port)
+		c |= GBP_CTRL_LINK_PORT;
 #if GBP_SIMULATE == 2
 	if (powered())
 		c |= GBP_CTRL_GB_MODE;
@@ -233,6 +242,16 @@ static void keys_written(uint16_t k)
 		sim.asleep = sim.sleep_pending = true;
 		sim.b_since = 0;
 	}
+
+	/* Holding Select for two seconds takes the cartridge out for three. */
+	if (!(k & GBP_KEY_SELECT)) {
+		sim.select_since = 0;
+	} else if (!sim.select_since) {
+		sim.select_since = gettime();
+	} else if (ticks_to_millisecs(diff_ticks(sim.select_since, gettime())) > 2000) {
+		sim.cart_back = gettime() + secs_to_ticks(3);
+		sim.select_since = 0;
+	}
 }
 
 void gbp_sim_write(uint32_t offset, const uint8_t *buf, uint32_t len)
@@ -244,7 +263,9 @@ void gbp_sim_write(uint32_t offset, const uint8_t *buf, uint32_t len)
 				sim.test = gbp_decode8(line);
 				break;
 			case GBP_IDX_CONTROL: {
-				uint8_t v = (uint8_t)(gbp_decode8(line) & 0xFC);
+				/* What the device reports isn't for the driver to set. */
+				uint8_t v = (uint8_t)(gbp_decode8(line) &
+					~(GBP_CTRL_GB_MODE | GBP_CTRL_CART | GBP_CTRL_LINK_PORT));
 				if (!powered() && (v & GBP_CTRL_POWER_MASK) == GBP_CTRL_POWER_MASK) {
 					sim.start = 0; /* power on: start from frame 0 */
 					sim.chunks = sim.blocks = 0;

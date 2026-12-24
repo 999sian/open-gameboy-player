@@ -83,36 +83,42 @@ void UIOpenNotFound(void)
 	build_not_found();
 }
 
+/* The lines at the top of the menu: what is running, and counters for bug
+ * reports. */
+#define STATUS_LINES 5
+_Static_assert(sizeof ((menu_item_t *)0)->label == 96, "status lines are labels");
+static unsigned status_lines(char lines[STATUS_LINES][96])
+{
+	unsigned n = 0;
+	SessionDescribe(lines[n++], sizeof lines[0]);
+	SessionDiagnostics(lines[n++], sizeof lines[0]);
+	SessionCounters(lines[n++], sizeof lines[0]);
+	if (settings.clock_lock)
+		FrontendLockStatus(lines[n++], sizeof lines[0]);
+	if (settings.speed_check)
+		SessionJitter(lines[n++], sizeof lines[0]);
+	return n;
+}
+
 static void build_menu(int select)
 {
-	char status[96];
-	SessionDescribe(status, sizeof status);
-
 	MenuClear(&menu);
 	snprintf(menu.title, sizeof menu.title, "Open GameBoy Player");
-	snprintf(menu.subtitle, sizeof menu.subtitle, "%s", SessionPowered() ? "Game still running" : "Power off requested");
+	snprintf(menu.subtitle, sizeof menu.subtitle, "%s", SessionSubtitle());
 	snprintf(menu.hint, sizeof menu.hint, "A:select B:resume");
 	menu.clock = true;
-	MenuAddHeader(&menu, status);
-	SessionDiagnostics(status, sizeof status);
-	menu_item_t *it = MenuAddHeader(&menu, status);
-	if (it)
-		it->dim = true;
-	SessionCounters(status, sizeof status);
-	it = MenuAddHeader(&menu, status);
-	if (it)
-		it->dim = true;
-	if (settings.clock_lock) {
-		FrontendLockStatus(status, sizeof status);
-		it = MenuAddHeader(&menu, status);
+	char lines[STATUS_LINES][96];
+	unsigned count = status_lines(lines);
+	for (unsigned i = 0; i < count; i++) {
+		menu_item_t *it = MenuAddHeader(&menu, lines[i]);
 		if (it)
-			it->dim = true;
+			it->dim = i;
 	}
 	add("Resume", ID_RESUME, ICON_RESUME, "Back to the game. It kept running on the hardware.");
 	add("Reset", ID_RESET, ICON_RESET, "Restarts the cartridge.");
 	add(SessionPowered() ? "Power off" : "Power on", ID_POWER, ICON_POWER,
 	    "Switches the Game Boy Player off or on, e.g. to swap cartridges.");
-	it = add("Game", ID_GAMES, ICON_CART, "Choose the game to give it its own filter, colours and controls.");
+	menu_item_t *it = add("Game", ID_GAMES, ICON_CART, "Choose the game to give it its own filter, colours and controls.");
 	if (it)
 		snprintf(it->value, sizeof it->value, "%s", *SettingsGame() ? SettingsGame() : "Not chosen");
 	add("Settings", ID_SETTINGS, ICON_SETTINGS, "Picture, sound and controls.");
@@ -566,18 +572,14 @@ void UIUpdate(bool menu_pressed)
 		default: break;
 	}
 
-	/* Keep the status line current. */
+	/* Keep the status lines current. */
 	static unsigned tick;
-	if (screen == SCREEN_MENU && ++tick % 30 == 0 && menu.items && menu.count > 2) {
-		char status[96];
-		snprintf(menu.subtitle, sizeof menu.subtitle, "%s", SessionPowered() ? "Game still running" : "Power off requested");
-		SessionDescribe(status, sizeof status);
-		snprintf(menu.items[0].label, sizeof menu.items[0].label, "%s", status);
-		SessionDiagnostics(status, sizeof status);
-		snprintf(menu.items[1].label, sizeof menu.items[1].label, "%s", status);
-		SessionCounters(menu.items[2].label, sizeof menu.items[2].label);
-		if (settings.clock_lock && menu.count > 3 && menu.items[3].header)
-			FrontendLockStatus(menu.items[3].label, sizeof menu.items[3].label);
+	if (screen == SCREEN_MENU && ++tick % 30 == 0) {
+		char lines[STATUS_LINES][96];
+		unsigned count = status_lines(lines);
+		snprintf(menu.subtitle, sizeof menu.subtitle, "%s", SessionSubtitle());
+		for (unsigned i = 0; i < count && i < (unsigned)menu.count && menu.items[i].header; i++)
+			memcpy(menu.items[i].label, lines[i], sizeof lines[i]);
 	}
 }
 

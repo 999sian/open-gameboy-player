@@ -22,9 +22,13 @@ typedef struct {
 	bool exit;       /* B+X+Start held for half a second: leave the program */
 } keys_t;
 
-/* Reads the controllers (calls InputRead). */
-keys_t KeysPoll(bool menu_active);
-/* Sets the motor of the GameCube pad used last. */
-void KeysRumble(gbp_motor_t motor);
+/* Once, after VIDEO_Init. */
+void KeysInit(void);
+/* Reads the controllers (calls InputRead). gba_game: a GBA game is running,
+ * so L+R and R+Z are its own and don't open the menu. */
+keys_t KeysPoll(bool menu_active, bool gba_game);
+/* Sets the motors of the GameCube pads to what the game wants. pad_motors.h
+ * decides which pad that is. */
+void KeysRumble(gbp_motors_t game);
 
 #endif /* OGBP_KEYS_H */

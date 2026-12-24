@@ -15,7 +15,7 @@
  *
  * Moved from SameBoy GC into Open GameBoy Player's shared frontend
  * (libgcfrontend), used by both programs. Later: when the frame is written
- * by the CPU (colour.h), rectangles and text go straight into the XFB; the
+ * by the CPU (colour.h), cpu_draw.c puts everything straight into the XFB; the
  * icons and an anti-aliased corner tile (icons.c) share the texture, for
  * the panel menus. The texture gives coverage only; colour is the
  * vertex's.
@@ -35,6 +35,7 @@
 #include "state.h"
 #include "video.h"
 #include "colour.h"
+#include "cpu_draw.h"
 #include "icons.h"
 #include "menu.h"
 
@@ -134,88 +135,12 @@ int UICharWidth(void)
 }
 int UICharHeight(void)   { return GLYPH_H * (viewport.h >= 400 ? 2 : 1); }
 
-/* CPU-written frames: the XFB (YCbCr 4:2:2 words) and its size. */
-static uint32_t *cpu_xfb;
-static int cpu_words, cpu_lines;
+/* A CPU-written frame's XFB; words is NULL when GX draws. */
+static cpu_canvas_t cpu;
 
-static void cpu_rect(int x, int y, int w, int h, uint32_t rgba)
+static uint32_t encode(uint32_t rgba)
 {
-	unsigned a = rgba & 0xFF;
-	if (!a)
-		return;
-	uint32_t c = ColourEncode(rgba >> 24, (rgba >> 16) & 0xFF, (rgba >> 8) & 0xFF);
-	/* Whole pixel pairs. */
-	int x0 = x / 2, x1 = (x + w + 1) / 2;
-	if (x0 < 0) x0 = 0;
-	if (x1 > cpu_words) x1 = cpu_words;
-	if (y < 0) { h += y; y = 0; }
-	if (y + h > cpu_lines) h = cpu_lines - y;
-	for (int j = 0; j < h; j++) {
-		uint32_t *line = cpu_xfb + (y + j) * cpu_words;
-		if (a == 255) {
-			for (int i = x0; i < x1; i++)
-				line[i] = c;
-			continue;
-		}
-		for (int i = x0; i < x1; i++) {
-			uint32_t o = line[i], n = 0;
-			if (o == c)
-				continue; /* black bars under the menu shade */
-			for (int sh = 0; sh < 32; sh += 8) {
-				int ob = (o >> sh) & 0xFF, cb = (c >> sh) & 0xFF;
-				n |= (uint32_t)(ob + (cb - ob) * (int)a / 255) << sh;
-			}
-			line[i] = n;
-		}
-	}
-}
-
-static void cpu_pixel(uint8_t *line, int px, uint8_t yv, uint8_t cb, uint8_t cr)
-{
-	uint8_t *word = line + (px / 2) * 4;
-	word[(px & 1) * 2] = yv;
-	word[1] = cb;
-	word[3] = cr;
-}
-
-static void cpu_icon(int x, int y, int w, int h, uint32_t rgba, int icon)
-{
-	uint32_t c = ColourEncode(rgba >> 24, (rgba >> 16) & 0xFF, (rgba >> 8) & 0xFF);
-	for (int py = 0; py < h; py++) {
-		int ly = y + py;
-		if (ly < 0 || ly >= cpu_lines)
-			continue;
-		const char *row = ui_icons[icon][py * ICON_SIZE / h];
-		uint8_t *line = (uint8_t *)(cpu_xfb + ly * cpu_words);
-		for (int px = 0; px < w; px++)
-			if (row[px * ICON_SIZE / w] == '#' && x + px >= 0 && x + px < cpu_words * 2)
-				cpu_pixel(line, x + px, c >> 24, (c >> 16) & 0xFF, c & 0xFF);
-	}
-}
-
-/* Each set bit paints a run of pixels. The string shares a colour and
- * column boundaries, so no divisions are needed in the pixel loop. */
-static void cpu_glyph(int x, int y, uint32_t c, uint8_t ch, const int *edge, int sy)
-{
-	uint8_t yv = c >> 24, cb = (c >> 16) & 0xFF, cr = c & 0xFF;
-	for (int gy = 0; gy < GLYPH_H * sy; gy++) {
-		int ly = y + gy;
-		if (ly < 0 || ly >= cpu_lines)
-			continue;
-		uint8_t bits = console_font_8x16[ch * GLYPH_H + gy / sy];
-		if (!bits)
-			continue;
-		uint8_t *line = (uint8_t *)(cpu_xfb + ly * cpu_words);
-		for (int gx = 0; gx < GLYPH_W; gx++) {
-			if (!(bits & (0x80 >> gx)))
-				continue;
-			int first = x + edge[gx], end = x + edge[gx + 1];
-			if (first < 0) first = 0;
-			if (end > cpu_words * 2) end = cpu_words * 2;
-			for (int px = first; px < end; px++)
-				cpu_pixel(line, px, yv, cb, cr);
-		}
-	}
+	return ColourEncode(rgba >> 24, (rgba >> 16) & 0xFF, (rgba >> 8) & 0xFF);
 }
 
 void UIDrawBegin(void)
@@ -227,12 +152,10 @@ void UIDrawBegin(void)
 	quads = 0;
 
 	if (FrontendCPUFrameActive()) {
-		cpu_xfb = FrontendCPUFrame();
-		cpu_words = rmode.fbWidth / 2;
-		cpu_lines = rmode.xfbHeight;
+		cpu = (cpu_canvas_t){ FrontendCPUFrame(), rmode.fbWidth / 2, rmode.xfbHeight };
 		return;
 	}
-	cpu_xfb = NULL;
+	cpu.words = NULL;
 
 	FrontendOverlayBegin();
 
@@ -287,8 +210,8 @@ void UIDrawBegin(void)
 
 void UIDrawEnd(void)
 {
-	if (cpu_xfb) {
-		cpu_xfb = NULL;
+	if (cpu.words) {
+		cpu.words = NULL;
 		return;
 	}
 	FrontendOverlayEnd();
@@ -323,7 +246,7 @@ static void quad_tex(int x, int y, int w, int h, uint32_t rgba, int s0, int t0, 
 
 void UIDrawCover(int x, int y, int w, int h, void *pixels)
 {
-	if (cpu_xfb || !pixels)
+	if (cpu.words || !pixels)
 		return;
 	GXTexObj cover;
 	GX_InitTexObj(&cover, pixels, 128, 128, GX_TF_RGB565, GX_CLAMP, GX_CLAMP, GX_FALSE);
@@ -345,8 +268,8 @@ void UIDrawRect(int x, int y, int w, int h, uint32_t rgba)
 {
 	/* Glyph 0 is solid; sample its centre so no edge texel bleeds in. */
 	if (w > 0 && h > 0) {
-		if (cpu_xfb)
-			cpu_rect(x, y, w, h, rgba);
+		if (cpu.words)
+			CPUDrawRect(&cpu, x, y, w, h, encode(rgba), rgba & 0xFF);
 		else
 			quad(x, y, w, h, rgba, 0, 0, 0);
 	}
@@ -357,21 +280,23 @@ static int draw_text(int x, int y, uint32_t rgba, const char *text, int max_char
 {
 	int x0 = x;
 	int cw = gw, ch = GLYPH_H * sy;
-	uint32_t colour = 0;
-	int edge[GLYPH_W + 1];
-	if (cpu_xfb) {
-		colour = ColourEncode(rgba >> 24, (rgba >> 16) & 0xFF, (rgba >> 8) & 0xFF);
-		/* Invert floor(pixel * GLYPH_W / gw), including partial cells. */
-		for (int i = 0; i <= GLYPH_W; i++)
-			edge[i] = (i * gw + GLYPH_W - 1) / GLYPH_W;
+	uint32_t colour = 0, rows[GLYPH_H];
+	int xe[GLYPH_W + 1], ye[GLYPH_H + 1];
+	if (cpu.words) {
+		/* The string shares a colour and the columns' edges. */
+		colour = encode(rgba);
+		CPUDrawEdges(xe, GLYPH_W, cw);
+		CPUDrawEdges(ye, GLYPH_H, ch);
 	}
 
 	for (int n = 0; *text && (max_chars <= 0 || n < max_chars); text++, n++) {
 		uint8_t c = *text;
 		if (c != ' ' && c != 0) {
-			if (cpu_xfb)
-				cpu_glyph(x, y, colour, c, edge, sy);
-			else
+			if (cpu.words) {
+				for (int i = 0; i < GLYPH_H; i++)
+					rows[i] = (uint32_t)console_font_8x16[c * GLYPH_H + i] << 24;
+				CPUDrawMask(&cpu, x, y, rows, GLYPH_H, xe, ye, colour);
+			} else
 				quad(x, y, cw, ch, rgba, c, GLYPH_W, GLYPH_H);
 		}
 		x += cw;
@@ -406,7 +331,7 @@ void UIDrawBackdrop(int x, int y, int w, int h, uint32_t rgba)
 {
 	/* Only GX has translucent corners. The CPU panel completely covers
 	 * its rectangle, so blend just the four exposed strips of the XFB. */
-	if (!cpu_xfb || w <= 0 || h <= 0) {
+	if (!cpu.words || w <= 0 || h <= 0) {
 		UIDrawShade(rgba);
 		return;
 	}
@@ -422,8 +347,16 @@ void UIDrawIcon(int x, int y, int icon, uint32_t rgba)
 	if (icon <= ICON_NONE || icon >= ICON_COUNT)
 		return;
 	int w = UICharWidth(), h = UICharHeight();
-	if (cpu_xfb) {
-		cpu_icon(x, y, w, h, rgba, icon);
+	if (cpu.words) {
+		uint32_t rows[ICON_SIZE] = {0};
+		int xe[ICON_SIZE + 1], ye[ICON_SIZE + 1];
+		for (int j = 0; j < ICON_SIZE; j++)
+			for (int i = 0; i < ICON_SIZE; i++)
+				if (ui_icons[icon][j][i] == '#')
+					rows[j] |= 0x80000000u >> i;
+		CPUDrawEdges(xe, ICON_SIZE, w);
+		CPUDrawEdges(ye, ICON_SIZE, h);
+		CPUDrawMask(&cpu, x, y, rows, ICON_SIZE, xe, ye, encode(rgba));
 		return;
 	}
 	int s, t;
@@ -435,10 +368,6 @@ void UIDrawIcon(int x, int y, int icon, uint32_t rgba)
  * top-left one. */
 static void corner(int x, int y, int rx, int r, uint32_t rgba, bool flip_x, bool flip_y)
 {
-	if (cpu_xfb) {
-		cpu_rect(x, y, rx, r, rgba);
-		return;
-	}
 	int s0 = 0, s1 = CORNER_SIZE, t0 = CORNER_Y, t1 = CORNER_Y + CORNER_SIZE;
 	if (flip_x) { int tmp = s0; s0 = s1; s1 = tmp; }
 	if (flip_y) { int tmp = t0; t0 = t1; t1 = tmp; }
@@ -451,7 +380,7 @@ static void rounded(int x, int y, int w, int h, int r, uint32_t rgba)
 	/* Round on screen: as much narrower as the cells are. */
 	int rx = r * UICharWidth() / 16;
 	if (rx * 2 > w) rx = w / 2;
-	if (r <= 0 || rx <= 0) {
+	if (cpu.words || r <= 0 || rx <= 0) { /* the CPU's corners are square */
 		UIDrawRect(x, y, w, h, rgba);
 		return;
 	}
@@ -468,6 +397,10 @@ void UIDrawPanel(int x, int y, int w, int h, int radius, uint32_t fill, uint32_t
 {
 	if (w <= 0 || h <= 0)
 		return;
+	if (cpu.words && (edge & 0xFF) == 0xFF && (fill & 0xFF) == 0xFF) {
+		CPUDrawPanel(&cpu, x, y, w, h, encode(fill), encode(edge));
+		return;
+	}
 	if (edge & 0xFF) {
 		rounded(x, y, w, h, radius, edge);
 		x += 2; y += 2; w -= 4; h -= 4;

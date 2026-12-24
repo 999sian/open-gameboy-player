@@ -2,10 +2,12 @@
  * Open GameBoy Player: controllers to GBA keys, and the menu/reset combos.
  *
  * Layout as GBI's (wiki, Standard Edition): A/B, Z or Y = Select, Start,
- * L/R, D-pad or stick. The menu opens on X released on its own (GBI's
- * on-screen-display button), or on L+R or R+Z held together; while they
- * are held they are kept from the GBA. As on GBI, B+X+Start switches the GBA off
- * while held (so a tap power-cycles it), and held for half a second exits.
+ * L/R, D-pad or stick. A GBA on the link cable sends its own keys. The menu
+ * opens on X released on its own (GBI's on-screen-display button), or on C
+ * left on an N64 pad, which has no X. In Game Boy mode, where games have no
+ * L and R, L+R or R+Z held together open it too (menu_chord.h). As on GBI,
+ * B+X+Start switches the GBA off while held (so a tap power-cycles it), and
+ * held for half a second exits.
  *
  * This Source Code Form is subject to the terms of the Mozilla Public
  * License, v. 2.0. If a copy of the MPL was not distributed with this
@@ -17,8 +19,12 @@
 #include <gccore.h>
 #include <ogc/lwp_watchdog.h>
 #include <gbp/gbp_regs.h>
+#include "gba.h"
 #include "input.h"
 #include "keys.h"
+#include "link.h"
+#include "menu_chord.h"
+#include "pad_motors.h"
 #include "settings.h"
 #include "socd.h"
 
@@ -72,31 +78,49 @@ static uint16_t n64_keys(uint16_t b)
 	return k;
 }
 
-/* The pad used last: the one to shake. */
-static int active_pad;
-
-void KeysRumble(gbp_motor_t motor)
+static uint16_t gba_keys(uint16_t b)
 {
-	static int pad;
-	static gbp_motor_t was = GBP_MOTOR_STOP;
-	if (pad != active_pad && was != GBP_MOTOR_STOP) {
-		PAD_ControlMotor(pad, PAD_MOTOR_STOP);
-		was = GBP_MOTOR_STOP;
-	}
-	pad = active_pad;
-	if (motor == was)
-		return;
-	was = motor;
-	PAD_ControlMotor(pad, motor == GBP_MOTOR_RUMBLE ? PAD_MOTOR_RUMBLE :
-		motor == GBP_MOTOR_STOP_HARD ? PAD_MOTOR_STOP_HARD : PAD_MOTOR_STOP);
+	uint16_t k = 0;
+	if (b & SBGC_LINK_KEY_A)      k |= GBP_KEY_A;
+	if (b & SBGC_LINK_KEY_B)      k |= GBP_KEY_B;
+	if (b & SBGC_LINK_KEY_SELECT) k |= GBP_KEY_SELECT;
+	if (b & SBGC_LINK_KEY_START)  k |= GBP_KEY_START;
+	if (b & SBGC_LINK_KEY_RIGHT)  k |= GBP_KEY_RIGHT;
+	if (b & SBGC_LINK_KEY_LEFT)   k |= GBP_KEY_LEFT;
+	if (b & SBGC_LINK_KEY_UP)     k |= GBP_KEY_UP;
+	if (b & SBGC_LINK_KEY_DOWN)   k |= GBP_KEY_DOWN;
+	if (b & SBGC_LINK_KEY_R)      k |= GBP_KEY_R; /* the other way round on the Game Boy Player */
+	if (b & SBGC_LINK_KEY_L)      k |= GBP_KEY_L;
+	return k;
 }
 
-keys_t KeysPoll(bool menu_active)
+void KeysInit(void)
 {
-	static bool x_alone, x_was, combo_was;
+	InputInit();
+	/* Starts pads plugged in later, and reads N64 pads and GBAs. */
+	GBAInit();
+}
+
+/* The pad used last: usually the one to shake (pad_motors.h). */
+static int active_pad;
+
+void KeysRumble(gbp_motors_t game)
+{
+	static gbp_motor_t pads[GBP_MOTOR_PORTS];
+	unsigned changed = PadMotors(pads, &game, active_pad);
+	for (int pad = 0; pad < GBP_MOTOR_PORTS; pad++)
+		if (changed & 1u << pad)
+			PAD_ControlMotor(pad, pads[pad]); /* gbp_motor_t uses its numbers */
+}
+
+keys_t KeysPoll(bool menu_active, bool gba_game)
+{
+	static bool x_alone, x_was, c_was;
+	static menu_chord_t chord;
 	static uint64_t combo_since;
 	keys_t out = {0};
 	uint16_t held_all = 0;
+	bool c_left = false;
 	unsigned relaxed = 0; /* pairs one D-pad holds both halves of */
 	static const socd_keys_t dirs = { GBP_KEY_LEFT, GBP_KEY_RIGHT, GBP_KEY_UP, GBP_KEY_DOWN };
 
@@ -114,6 +138,7 @@ keys_t KeysPoll(bool menu_active)
 			out.power_hold = true;
 
 		uint16_t w = gc_steering.data[chan].held;
+		held_all |= w;
 		out.keys |= pad_keys(w) | axis(gc_steering.data[chan].wheel, 0, WHEEL_THRESHOLD);
 		if (gc_steering.data[chan].pedal.l >= PEDAL_THRESHOLD) out.keys |= GBP_KEY_A;
 		if (gc_steering.data[chan].pedal.r >= PEDAL_THRESHOLD) out.keys |= GBP_KEY_B;
@@ -122,8 +147,12 @@ keys_t KeysPoll(bool menu_active)
 		out.keys |= n64_keys(n);
 		relaxed |= SOCDBothPairs(n64_keys(n), &dirs);
 		out.keys |= axis(n64_controller.data[chan].stick.x, n64_controller.data[chan].stick.y, N64_THRESHOLD);
-		if ((n & (N64_BUTTON_L | N64_BUTTON_R)) == (N64_BUTTON_L | N64_BUTTON_R))
-			out.menu = true;
+		if (n & N64_BUTTON_C_LEFT)
+			c_left = true;
+
+		uint16_t g = gba_keys(GBAKeys(chan));
+		out.keys |= g;
+		relaxed |= SOCDBothPairs(g, &dirs);
 	}
 
 	/* X on its own, released: the menu. */
@@ -145,19 +174,11 @@ keys_t KeysPoll(bool menu_active)
 	if (settings.socd == SOCD_NEUTRAL)
 		out.keys = SOCDCancel(out.keys, relaxed, &dirs);
 
-	if ((out.keys & (GBP_KEY_L | GBP_KEY_R)) == (GBP_KEY_L | GBP_KEY_R)) {
+	/* R + Z: one hand on the right shoulder, as in SameBoy GC. */
+	bool rz = (held_all & (PAD_TRIGGER_R | PAD_TRIGGER_Z)) == (PAD_TRIGGER_R | PAD_TRIGGER_Z);
+	out.menu = MenuChord(&chord, &out.keys, rz, gba_game && !menu_active);
+	if (x_release || (c_left && !c_was))
 		out.menu = true;
-		out.keys &= ~(GBP_KEY_L | GBP_KEY_R);
-	}
-	/* R + Z on a GameCube pad, one hand on the right shoulder (as SameBoy
-	 * GC); R and Select are kept from the GBA while both are held. */
-	if ((held_all & (PAD_TRIGGER_R | PAD_TRIGGER_Z)) == (PAD_TRIGGER_R | PAD_TRIGGER_Z)) {
-		out.menu = true;
-		out.keys &= ~(GBP_KEY_R | GBP_KEY_SELECT);
-	}
-	/* Swallow held shoulders every frame, but toggle only on a fresh chord. */
-	bool combo = out.menu;
-	out.menu = (combo && !combo_was) || x_release;
-	combo_was = combo;
+	c_was = c_left;
 	return out;
 }

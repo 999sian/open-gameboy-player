@@ -42,6 +42,7 @@ typedef struct {
 	int input_viewer;  /* VIEWER_* */
 	int frame_counter; /* 0/1 */
 	int osd;           /* 0/1: the frame-rate readout */
+	int speed_check;   /* 0/1: whose fault a slowdown is (speed_check.h) */
 	int poll;          /* POLL_* */
 	int socd;          /* SOCD_* */
 	int reset_hold;    /* RHOLD_* */

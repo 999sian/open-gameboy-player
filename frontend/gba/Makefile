@@ -1,8 +1,9 @@
 #---------------------------------------------------------------------------------
 # SameBoy GC: the GBA controller program (needs devkitARM), now part of
 # Open GameBoy Player's shared frontend. frontend/Makefile runs this with
-# OUT=<dir> and TITLE=<title line> and links $(OUT)/gba_controller.bin into
-# libgcfrontend.a; the GameCube multiboots it to any GBA on the link cable.
+# OUT=<dir>, TITLE=<title line> and MENU=<line that says how to open the menu>
+# and links $(OUT)/gba_controller.bin into libgcfrontend.a; the GameCube
+# multiboots it to any GBA on the link cable.
 #---------------------------------------------------------------------------------
 
 DEVKITPRO ?= /opt/devkitpro
@@ -11,6 +12,7 @@ PREFIX    := $(DEVKITARM)/bin/arm-none-eabi-
 
 OUT ?= build
 TITLE ?= GameCube controller
+MENU ?= L + R: menu
 SRC := $(dir $(abspath $(lastword $(MAKEFILE_LIST))))
 
 CFLAGS  := -mcpu=arm7tdmi -mthumb -mthumb-interwork -Os -std=gnu11 -Wall -Wextra \
@@ -36,13 +38,13 @@ $(OUT)/crt0.o: $(SRC)crt0.s
 	@mkdir -p $(OUT)
 	@$(PREFIX)as $(ASFLAGS) -o $@ $<
 
-# The title is part of the program: rebuild it when TITLE changes.
+# The two lines are part of the program: rebuild it when they change.
 $(OUT)/title.txt: FORCE
 	@mkdir -p $(OUT)
-	@echo '$(TITLE)' | cmp -s - $@ || echo '$(TITLE)' > $@
+	@echo '$(TITLE), $(MENU)' | cmp -s - $@ || echo '$(TITLE), $(MENU)' > $@
 
 $(OUT)/main.o: $(SRC)main.c $(SRC)link.h $(SRC)font8x8.h $(OUT)/title.txt
-	@$(PREFIX)gcc $(CFLAGS) -DGBA_TITLE='"$(TITLE)"' -c -o $@ $<
+	@$(PREFIX)gcc $(CFLAGS) -DGBA_TITLE='"$(TITLE)"' -DGBA_MENU='"$(MENU)"' -c -o $@ $<
 
 .PHONY: FORCE
 FORCE:

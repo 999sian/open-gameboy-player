@@ -5,9 +5,11 @@
  * The GX copy engine always encodes the EFB as BT.601 limited-range
  * YCbCr. Two spaces are made on that path: YCC601 as is, and YCC709 by
  * pre-compensating the picture in the preview pass (M601^-1 * M709 folded
- * into its colour matrix, 10 §8.3). That is exact when the colour profile's
- * output gamma is 1.0 (sRGB, Gambatte: the EFB then holds encoded values)
- * and approximate otherwise (applied in linear light; greys stay exact).
+ * into its colour matrix, 10 §8.3). That is right when the colour profile's
+ * output gamma is 1.0 (sRGB, Gambatte, and Off, which ProfileSet then makes
+ * as sRGB: the EFB holds encoded values), except for the strongest colours,
+ * which don't fit in the EFB. With a gamma it is applied in linear light and
+ * only close (preview_matrix.h). Greys are right either way.
  *
  * Everything else (limited-range RGB in the YCbCr slots, BT.2020, HLG, and
  * chroma siting) needs the CPU writer, as HF does it: a 32768-entry table

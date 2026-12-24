@@ -417,8 +417,20 @@ void VideoSetFramebuffer(uint32_t index)
 	VIDEO_Flush();
 }
 
+static volatile uint32_t presented_slot, missed;
+
+uint32_t VideoMissedRefreshes(void)
+{
+	return missed;
+}
+
 void VideoPresentFramebuffer(uint32_t index)
 {
+	uint32_t slot = VIDEO_GetRetraceCount() / retraces_per_draw;
+	if (slot - presented_slot > 1)
+		missed += slot - presented_slot - 1;
+	presented_slot = slot;
+
 	if (buffering == 2) {
 		int show = queued;
 		queued = (int)(index % ARRAY_ELEMS(xfb));

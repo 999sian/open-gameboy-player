@@ -76,6 +76,11 @@ static const uint32_t greeting[] = {
  * again at once at first, then ten times a second. */
 #define EAGER_ATTEMPTS  120
 #define RETRY_US        100000
+/* How late a blocked link may make a word before the conversation is given up.
+ * Not at once: CONTROL 0x40 might come and go while words are under way, and
+ * GBI only skips the passes in which it is set. With a question every 16.7 ms,
+ * a lasting block then stops the motors within 50 ms. */
+#define BLOCKED_US      30000
 
 void gbp_rumble_reset(gbp_rumble_t *r)
 {
@@ -89,10 +94,19 @@ void gbp_rumble_logo(gbp_rumble_t *r, uint64_t now_us)
 	r->next = now_us;
 }
 
+void gbp_rumble_blocked(gbp_rumble_t *r, uint64_t now_us)
+{
+	if (now_us < r->next + BLOCKED_US)
+		return;
+	bool active = r->active;
+	gbp_rumble_reset(r);
+	r->active = active;
+}
+
 static void greet_again(gbp_rumble_t *r, uint64_t now_us)
 {
-	r->motor = GBP_MOTOR_STOP;
-	r->connected = r->waiting = false;
+	memset(&r->motors, 0, sizeof r->motors);
+	r->waiting = false;
 	r->step = r->missed = 0;
 	if (r->failures < EAGER_ATTEMPTS)
 		r->failures++;
@@ -120,21 +134,41 @@ bool gbp_rumble_next(gbp_rumble_t *r, uint64_t now_us, uint32_t *word)
 	return true;
 }
 
+static bool is_motor_reply(uint32_t word)
+{
+	/* A game that is still being greeted, or has started over, replies with
+	 * two of the greeting's letters in the upper half. [GBATEK] Most of those
+	 * words pass the test below: 494EB6B1 would shake ports 2 and 3, and the
+	 * game would never be greeted. */
+	for (unsigned i = 0; i < GREETING_WORDS; i++)
+		if (word >> 16 == (greeting[i] & 0xFFFF))
+			return false;
+
+	uint32_t digits = word ^ word >> 16;
+	digits ^= digits >> 8;
+	digits ^= digits >> 4;
+	return word >> 28 == GBP_RUMBLE_REPLY && !(digits & 0xF);
+}
+
 void gbp_rumble_reply(gbp_rumble_t *r, uint64_t now_us, uint32_t word)
 {
 	/* The replies to the greeting don't matter. */
 	if (!r->active || !r->waiting)
 		return;
-	switch (word) {
-		case GBP_RUMBLE_REPLY_STOP: r->motor = GBP_MOTOR_STOP;      break;
-		case GBP_RUMBLE_REPLY_ON:   r->motor = GBP_MOTOR_RUMBLE;    break;
-		case GBP_RUMBLE_REPLY_HARD: r->motor = GBP_MOTOR_STOP_HARD; break;
-		default:
-			greet_again(r, now_us);
-			return;
+	if (!is_motor_reply(word)) {
+		greet_again(r, now_us);
+		return;
+	}
+	for (unsigned i = 0; i < GBP_MOTOR_PORTS; i++) {
+		switch (GBP_RUMBLE_MOTOR(word, i)) {
+			case GBP_RUMBLE_MOTOR_STOP: r->motors.port[i] = GBP_MOTOR_STOP;      break;
+			case GBP_RUMBLE_MOTOR_HARD: r->motors.port[i] = GBP_MOTOR_STOP_HARD; break;
+			case GBP_RUMBLE_MOTOR_ON:   r->motors.port[i] = GBP_MOTOR_RUMBLE;    break;
+			case GBP_RUMBLE_MOTOR_KEEP: break;
+		}
 	}
 	r->waiting = false;
-	r->connected = true;
+	r->motors.connected = true;
 	r->missed = 0;
 	r->failures = 0;
 }

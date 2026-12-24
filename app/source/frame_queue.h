@@ -36,18 +36,31 @@ static inline void FrameQueuePush(frame_queue_t *q, const gbp_frame_t *f)
 		q->read = (q->read + 1) % GBP_FRAME_RING;
 }
 
-/* A zero cutoff accepts any timestamp. Only skip straight to the latest
- * picture when the renderer does not use history or a time window. */
-static inline const gbp_frame_t *FrameQueueTake(frame_queue_t *q, uint64_t cutoff, bool latest)
+/* The next picture in order, if it came by the cutoff. A zero cutoff
+ * accepts any timestamp. */
+static inline const gbp_frame_t *FrameQueueTake(frame_queue_t *q, uint64_t cutoff)
 {
 	if (q->read == q->write)
 		return NULL;
-	unsigned i = latest && !cutoff ? (q->write + GBP_FRAME_RING - 1) % GBP_FRAME_RING : q->read;
-	const gbp_frame_t *f = q->frames[i];
+	const gbp_frame_t *f = q->frames[q->read];
 	if (cutoff && f->timestamp > cutoff)
 		return NULL;
-	q->read = (i + 1) % GBP_FRAME_RING;
+	q->read = (q->read + 1) % GBP_FRAME_RING;
 	return f;
+}
+
+/* The newest picture, for a draw that shows only one: the older ones are
+ * dropped. But a picture that came after `settled` waits for the next draw
+ * if there is an older one to show (GBP_FRAME_SETTLE_US in gbp.h). */
+static inline const gbp_frame_t *FrameQueueNewest(frame_queue_t *q, uint64_t settled)
+{
+	if (q->read == q->write)
+		return NULL;
+	unsigned i = (q->write + GBP_FRAME_RING - 1) % GBP_FRAME_RING;
+	if (i != q->read && q->frames[i]->timestamp > settled)
+		i = (i + GBP_FRAME_RING - 1) % GBP_FRAME_RING;
+	q->read = (i + 1) % GBP_FRAME_RING;
+	return q->frames[i];
 }
 
 #endif

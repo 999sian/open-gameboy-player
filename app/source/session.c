@@ -18,14 +18,18 @@
 #include <gccore.h>
 #include <gbp/gbp.h>
 #include "audio.h"
+#include "colour.h"
 #include "frame_queue.h"
 #include "frontend.h"
 #include "keys.h"
 #include "present.h"
 #include "session.h"
 #include "settings.h"
+#include "speed_check.h"
+#include "gcaudio.h"
 #include "ui.h"
 #include "osd.h"
+#include "video.h"
 #include "state.h"
 #include "tables.h"
 #include <ogc/machine/processor.h>
@@ -45,6 +49,8 @@ static int crop_mode;          /* CROP_* in use: 160x144, or the black lines onl
 static unsigned frames;        /* GBP frames since power-on (the frame counter) */
 static uint16_t sent_keys;     /* the keys the GBA got (the input viewer) */
 static bool gba_mode;
+static speed_check_t speed;
+static bool speed_restart;     /* the speed check starts over after the next draw */
 
 static void on_frame(const gbp_frame_t *f, void *user)
 {
@@ -53,13 +59,14 @@ static void on_frame(const gbp_frame_t *f, void *user)
 	FrontendFrameArrived(f->timestamp);
 }
 
-static const gbp_frame_t *take_frame(uint64_t cutoff, bool latest)
+/* The newest frame that had come by the cutoff, or the next one in order. */
+static const gbp_frame_t *take_frame(uint64_t cutoff, bool newest)
 {
 	/* The higher-priority service thread can evict the oldest entry.
 	 * Protect only the queue operation, never a texture upload. */
 	uint32_t level;
 	_CPU_ISR_Disable(level);
-	const gbp_frame_t *f = FrameQueueTake(&queue, cutoff, latest);
+	const gbp_frame_t *f = newest ? FrameQueueNewest(&queue, cutoff) : FrameQueueTake(&queue, cutoff);
 	_CPU_ISR_Restore(level);
 	return f;
 }
@@ -67,7 +74,7 @@ static const gbp_frame_t *take_frame(uint64_t cutoff, bool latest)
 static void reset_frame_counter(void)
 {
 	/* A picture queued before the reset belongs to the old timer. */
-	const gbp_frame_t *pending = take_frame(0, true);
+	const gbp_frame_t *pending = take_frame(UINT64_MAX, true);
 	if (pending)
 		next_number = pending->number + 1;
 	frames = 0;
@@ -88,7 +95,7 @@ bool SessionStart(void)
 
 	queue = (frame_queue_t){0};
 	frames = skipped = next_number = 0;
-	held_reset = false;
+	held_reset = gba_mode = false;
 	last_frame = gettime();
 	gbp_config_t cfg = { .on_frame = on_frame, .on_audio = on_audio };
 	if (!gbp_start(&cfg))
@@ -117,7 +124,7 @@ void SessionStop(void)
 	if (!running)
 		return;
 	gbp_stop();
-	KeysRumble(GBP_MOTOR_STOP);
+	KeysRumble((gbp_motors_t){0});
 	AudioStop();
 	running = false;
 }
@@ -187,41 +194,111 @@ static void upload(const gbp_frame_t *f)
 	gba_mode = !f->gb_mode;
 }
 
+/* The speed check's readout, after a draw's pictures have been counted (came
+ * and waited_us: speed_check.h). no_pictures: the GBA is off, say, and the
+ * check starts over. */
+static void report_speed(int came, unsigned waited_us, bool no_pictures)
+{
+	static bool shown;
+	if (!settings.speed_check) {
+		if (shown)
+			OSDSetReport(NULL, NULL);
+		shown = false;
+		return;
+	}
+	if (!shown || no_pictures || speed_restart)
+		speed = (speed_check_t){0};
+	speed_restart = false;
+	shown = true;
+	SpeedCheckDrawn(&speed, came, waited_us, VideoMissedRefreshes(), GCAudioUnderruns());
+	char cart[SPEED_TEXT], cube[SPEED_TEXT];
+	SpeedCheckText(&speed, cart, cube);
+	OSDSetReport(cart, cube);
+}
+
+void SessionSpeedRestart(void)
+{
+	/* Not at once: the next draw finds the pictures that came meanwhile,
+	 * and only then are the missed refreshes counted. */
+	speed_restart = true;
+}
+
+static bool no_video(void)
+{
+	uint64_t now = gettime();
+	return now > last_frame && now - last_frame > millisecs_to_ticks(1500);
+}
+
+/* Why there is no picture, or NULL. */
+static const char *no_picture(void)
+{
+	switch (gbp_get_state()) {
+		case GBP_STATE_NO_CART:    return "Cartridge out. Put one in to start.";
+		case GBP_STATE_RESTARTING: return "Restarting";
+		case GBP_STATE_ON:         return no_video() ? "No video - waiting for signal" : NULL;
+		default:                   return NULL; /* the player switched it off */
+	}
+}
+
 void SessionDraw(bool faded)
 {
 	if (!running)
 		return;
+
+	/* Whatever cut the power: when it comes back, the counter starts from
+	 * zero, and so does the wait for a picture. It is off for so long that
+	 * at least one draw sees it. */
+	bool on = gbp_power();
+	if (!on) {
+		last_frame = gettime();
+		reset_frame_counter();
+	}
 
 	/* The window is the display interval that just ended. */
 	uint64_t flip, period;
 	PresentFlipTime(&flip, &period);
 	gbp_interp_t in;
 	gbp_interp_begin(&in, flip - period, period);
-	/* Locked, every refresh has exactly one frame: nothing to blend. */
-	bool interp = SettingsInterpolate() && !settings.blend && !FrontendLocked();
+	/* Locked, every refresh has exactly one frame: nothing to blend. The
+	 * CPU writer shows only the newest one. */
+	bool locked = FrontendLocked();
+	bool interp = SettingsInterpolate() && !settings.blend && !locked && !ColourCPU();
 
-	/* Bound catch-up work to one ring. Stateful effects need the frames
-	 * in order, but an unfiltered draw only displays the newest one. */
-	bool latest = !interp && !settings.blend && settings.filter == FILTER_NONE;
+	/* Bound catch-up work to one ring. Stateful effects need the frames in
+	 * order, and the speed check each of them, but otherwise an unfiltered
+	 * draw only needs the newest one. */
+	bool latest = !interp && !settings.blend && settings.filter == FILTER_NONE && !settings.speed_check;
+	/* A second frame that has only just come waits for the next draw.
+	 * Locked, frames start their own draws. */
+	uint64_t begun = gettime();
+	uint64_t settled = begun - (locked ? 0 : microsecs_to_ticks(GBP_FRAME_SETTLE_US));
 	uint64_t cutoff = interp && period ? flip : 0;
-	unsigned limit = latest ? 1 : GBP_FRAME_RING - 1;
-	for (unsigned i = 0; i < limit; i++) {
-		const gbp_frame_t *f = take_frame(cutoff, latest);
+	int limit = latest ? 1 : GBP_FRAME_RING - 1;
+	int came = 0, taken = 0;
+	for (; taken < limit; taken++) {
+		const gbp_frame_t *f = take_frame(latest ? settled : cutoff, latest);
 		if (!f)
 			break;
 		uint32_t elapsed = FrameAdvance(&next_number, f->number);
-		skipped += elapsed - 1;
+		came += elapsed;
 		frames += elapsed;
 		OSDFramesRun(elapsed);
 		last_frame = f->timestamp;
 		if (interp)
 			gbp_interp_add(&in, last_frame);
+		if (settings.speed_check)
+			SpeedCheckPicture(&speed, SpeedCheckHash(f->pixels, GBP_WIDTH * GBP_HEIGHT),
+				f->number, ticks_to_microsecs(f->timestamp), f->gb_mode);
 		upload(f);
+		if (!interp)
+			cutoff = settled;
 	}
 
-	uint64_t now = gettime();
-	OSDSetStatus(powered && !held_reset && now > last_frame && now - last_frame > millisecs_to_ticks(1500)
-	             ? "No video - waiting for signal" : NULL);
+	/* A draw shows one picture, unless it blends them. */
+	skipped += came - (interp ? taken : !!taken);
+
+	OSDSetStatus(no_picture());
+	report_speed(interp ? -1 : came, locked ? 0 : ticks_to_microsecs(diff_ticks(flip, begun)), !on || no_video());
 	OSDSetFrameCount(frames);
 	OSDSetInput(sent_keys, gba_mode);
 
@@ -293,10 +370,8 @@ void SessionSettingsChanged(void)
 void SessionReset(void)
 {
 	if (running) {
-		last_frame = gettime();
 		gbp_reset();
 		powered = true;
-		reset_frame_counter();
 	}
 }
 
@@ -305,10 +380,8 @@ void SessionPowerSwitch(bool held)
 	if (!running || held == held_reset)
 		return;
 	held_reset = held;
-	last_frame = gettime();
 	/* Off while held; on release the GBA cold-boots (if it was on). */
 	gbp_set_power(held ? false : powered);
-	reset_frame_counter();
 }
 
 void SessionTogglePower(void)
@@ -316,11 +389,9 @@ void SessionTogglePower(void)
 	if (!running)
 		return;
 	powered = !powered;
-	last_frame = gettime();
 	gbp_set_power(powered);
 	if (!powered)
 		AudioStop();
-	reset_frame_counter();
 }
 
 bool SessionPowered(void)
@@ -328,9 +399,17 @@ bool SessionPowered(void)
 	return powered;
 }
 
-gbp_motor_t SessionMotor(void)
+bool SessionPlayingGBA(void)
 {
-	return running && powered && !held_reset ? gbp_get_motor(NULL) : GBP_MOTOR_STOP;
+	/* Until the GBA has said that a Game Boy cartridge is in, and while
+	 * Reset is held, a GBA game may be waiting for the keys. */
+	gbp_control_t c = gbp_get_control();
+	return running && powered && !(c.valid && c.gb_mode);
+}
+
+gbp_motors_t SessionMotors(void)
+{
+	return running && powered && !held_reset ? gbp_get_motors() : (gbp_motors_t){0};
 }
 
 void SessionDescribe(char *out, unsigned size)
@@ -340,16 +419,25 @@ void SessionDescribe(char *out, unsigned size)
 		return;
 	}
 	gbp_control_t c = gbp_get_control();
-	if (!powered) {
+	if (gbp_get_state() == GBP_STATE_OFF) {
 		snprintf(out, size, "%s", c.powered ? "Powering off - wait" : "Power off. Change cartridge, then power on.");
+		return;
+	}
+	const char *text = no_picture();
+	if (text) {
+		snprintf(out, size, "%s", text);
 		return;
 	}
 	const char *what = !c.valid ? "Waiting for the Game Boy Player"
 		: c.gb_mode ? (c.cart ? "Game Boy Game Pak" : "Game Boy")
 		: (c.cart ? "Game Boy Advance Game Pak" : "Game Boy Advance");
-	bool rumble;
-	gbp_get_motor(&rumble);
+	bool rumble = gbp_get_motors().connected;
 	snprintf(out, size, "%s, %s", what, rumble ? "rumble ready" : "power on");
+}
+
+const char *SessionSubtitle(void)
+{
+	return !powered ? "Power off requested" : gbp_power() ? "Game still running" : "Game not running";
 }
 
 void SessionDiagnostics(char *out, unsigned size)
@@ -380,7 +468,9 @@ void SessionDiagnostics(char *out, unsigned size)
 	int n = snprintf(out, size, "%.2ffps %.0fHz %.0f%s %02X>%02X", st.frame_hz, st.audio_hz,
 	                 st.irqs ? irq_rate : pass_rate, st.irqs ? "irq" : "poll", st.control_before_power, c.raw);
 	if (st.sleeps && n > 0 && (unsigned)n < size)
-		snprintf(out + n, size - n, " sleep %u", (unsigned)st.sleeps);
+		n += snprintf(out + n, size - n, " sleep %u", (unsigned)st.sleeps);
+	if (st.cart_cuts && n > 0 && (unsigned)n < size)
+		snprintf(out + n, size - n, " cart %u", (unsigned)st.cart_cuts);
 }
 
 void SessionCounters(char *out, unsigned size)
@@ -391,4 +481,9 @@ void SessionCounters(char *out, unsigned size)
 	AudioStatus(audio, sizeof audio);
 	snprintf(out, size, "Skip %u T%u R%u %s", (unsigned)skipped,
 	         (unsigned)st.timeouts, (unsigned)st.resyncs, audio);
+}
+
+void SessionJitter(char *out, unsigned size)
+{
+	SpeedCheckJitter(&speed, GBP_FRAME_SETTLE_US, out, size);
 }
