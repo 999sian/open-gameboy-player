@@ -52,6 +52,7 @@ typedef struct {
 	int audio_swap;    /* 0/1: swap the left and right streams */
 	int rumble;        /* 0/1: games made for the Game Boy Player may use the motor */
 	int gb_lr;         /* 0/1: pass L and R to the GBA in GB mode */
+	int cart_watch;    /* 0/1: taking the cartridge out cuts the GBA's power */
 } settings_t;
 
 extern settings_t settings;

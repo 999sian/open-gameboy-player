@@ -16,13 +16,14 @@ session loses about 100 audio blocks.
 The in-game menu (X) shows two status lines: what the GBA is running and
 whether it is powered; then the measured frame rate, audio rate, interrupts
 per second, CONTROL before power-on and now, and, once there are any, the
-number of sleeps answered ("sleep") and of power cuts because of a cartridge
-change ("cart").
+number of sleeps answered ("sleep"). A line such as *Cart out 3x, up to 25ms,
+irq 1* appears once the cartridge's signal has gone away while the GBA was
+on: how often, for how long at most, and how many cartridge interrupts came.
 
 | # | Test | How | Pass | Risk it covers |
 |---|---|---|---|---|
 | T1 | **Detection**, without and then with a Game Boy Player | Boot `open-gameboy-player.dol`. The "not found" screen shows how long the check took and why it failed; the `OGBP_PROBE_SELFTEST` build also shows whether ARAM survived | No GBP: "no echo" in microseconds, ARAM intact. GBP: goes straight to the game | ARAM base and Hi-Speed Port routing under libogc2 |
-| T2 | **Expansion code and CONTROL** | Menu: `ctl XX>YY` is CONTROL before power-on, then now | `90` without a cartridge, `92` with one; after power-on bits 2-3 set, bit 4 clear (e.g. `8E`, `8F` with a GB cartridge) | the ARAM expansion-size write (code 3) |
+| T2 | **Expansion code and CONTROL** | Menu, end of the second line: `92>8E` is CONTROL before power-on, then now | `90` without a cartridge, `92` with one; after power-on bits 2-3 set, bit 4 clear (e.g. `8E`, `8F` with a GB cartridge) | the ARAM expansion-size write (code 3) |
 | T3 | **Power-on and the first pass** | Start a session; check that the picture appears | The first audio source about 0.1 s after power-on; CONTROL bit 0 settles about 1 ms after it | power sequence; IRQ register protocol; the first-pass re-arm |
 | T4 | **Interrupt delivery** | Menu: irq/s | About 6500 a second, steady for 60 s, no stall | libogc2 IRQ 26, semaphore and thread priority; ARQ high queue |
 | T5 | **Audio drain** | Menu: Hz | 65536 ± 16 (4096 blocks a second) for 60 s | service latency, the main risk for audio |
@@ -31,10 +32,12 @@ change ("cart").
 | T8 | **Keys** | A key-tester ROM; press each button | A B Select Start Right Left Up Down, and L = bit 8, R = bit 9 | KEYPAD L/R order |
 | T9 | **Audio decode** | Settings → Sound decoder: Auto, 256 and 512, on a GBA game and on a GB game. Settings → Swap left/right if the sides are reversed | A clean tone at the right pitch; no drift over 10 minutes | stream choice (3/7); the GBA-mode window; the pitch loop |
 | T10 | **GB mode** | A DMG and a CGB cartridge | "Game Boy Game Pak"; 160x144 picture at (40, 8); L/R do nothing | GB geometry; L/R masking |
-| T11 | **Power cycle / cartridge swap** | Hold the console's Reset button, swap the cartridge, release. Also tap B+X+Start, and choose Reset in the menu. Then, with a cartridge whose save you don't need, pull it out during play and put it back. To repeat that, play for more than a minute first: after three power cuts in a row that came sooner, the program stops watching the cartridge until you start it again | The GBA cold-boots with the new cartridge; no hang. After a tap or the menu's Reset it is off for at least a second. Pulled out: "Cartridge out. Put one in to start." at once. Put back: it starts by itself, and the menu says "cart 1". If a game ever restarts although nobody touched the cartridge, that is a false alarm (after three quick ones in a row, the game plays on): note the "cart" count and try a build with `GBP_CFLAGS=-DGBP_CART_WATCH=0` | teardown order (interrupt masked before touching the device); CONTROL bit 1 during play |
+| T11 | **Power cycle / cartridge swap** | Hold the console's Reset button, swap the cartridge, release. Also tap B+X+Start, and choose Reset in the menu. Never while a game or the flash cart is saving | The GBA cold-boots with the new cartridge; no hang. It is off for as long as Reset is held, and for at least a second | teardown order (interrupt masked before touching the device) |
 | T12 | **Sleep** | A GBA game with a sleep feature | Menu: "sleep 1"; the game wakes at once | status bit 4 meaning; the 0x0304/0x0300 wake write |
 | T13 | **Rumble** | Settings → Controls → Rumble = On (the default), a GameCube controller with a motor, and a game with Game Boy Player rumble: Pokémon Pinball: Ruby & Sapphire, Super Mario Advance 4, Mario & Luigi: Superstar Saga, Drill Dozer. Play with the controller in port 1, then in port 2. While it shakes, plug something into the Game Boy Player's link port (note what), then unplug it | The game shows the Game Boy Player logo at start-up; the menu (X) then says "rumble ready"; the controller shakes and stops with the game in both ports, and never sticks on. Plugging something in stops it at once; unplugged, "rumble ready" and the shaking come back. Hz, T and R as in T5 | logo colours as the hardware delivers them; link word layout; CONTROL bit 7 / SIOCTL bit 7 handshake; CONTROL bit 6 meaning something on the link port |
 | T14 | **Exit and relaunch** with the GBA left running (`gbp_detach`) | Exit, start Open GameBoy Player again | Record whether the game resumes or the GBA reboots | power-edge semantics |
+| T15 | **Cartridge signal** | Cartridge watch = Off (the default). Play for an hour or more with each cartridge, the flash cart above all, also while it loads and saves. Open the menu now and then | No *Cart out* line. If there is one, write it down, and leave the watch off with that cartridge | whether CONTROL bit 1 is steady during play. **Unknown on hardware** |
+| T16 | **Cartridge watch** | Only if T15 never showed the line. Not with the flash cart, and with a cartridge whose save you don't need. Cartridge watch = On, start a game, wait ten seconds, pull the cartridge out, wait five seconds, put it back. Five times in a row, then once more with Cartridge watch = Off | On: within a second "Cartridge out. Put one in to start.", and once it is back the game starts by itself, every time. Off: the GBA runs on. Note the *Cart out* line after each pull: the count goes up by one, or by a few if the contacts bounce, and "irq" may go up too | CONTROL bit 1 and interrupt 0x0004 during a change |
 
 ## Sound output
 
@@ -141,6 +144,7 @@ These faults were found and fixed with a simulated Game Boy Player in Dolphin.
 | F9 | **N64 pad** | Only an N64 pad connected from the start, any port. Every button; C left; then a GameCube pad plugged into another port while running; then pull the N64 pad out while holding a direction | All buttons arrive (Z is Select), C left opens the menu, and the GameCube pad works without a restart. v0.2.0: neither did. Pulled out, the N64 pad's direction stops | starting pads through `GBAInit()`. Dolphin has no N64 pads |
 | F10 | **GBA as controller** | A GBA on the link cable, no cartridge in it, switched on while a game runs; then off and on again | Its screen says *Open GameBoy Player* and its port. All ten buttons arrive, L and R the right way round; in a Game Boy game L + R opens the menu | the link program beside the Game Boy Player |
 | F11 | **Speed check in a Game Boy game** | Speed check = On, a Game Boy game that blanks its screen between places, such as going through a door. Look at both lines just after it | Either nothing happens, or *Cartridge: measuring* shows for a second. Note which. The GameCube line never says lost | whether the pictures stop while a Game Boy game has its screen off. **Unknown on hardware** |
+| F12 | **Reset button** | Reset hold = Off. Tap the console's Reset button as briefly as you can, ten times, a few seconds apart. Then hold it for five seconds, with this program and with SameBoy GC's Game Boy Player mode. Then Power off in the menu, close the menu, tap Reset | Every tap starts the game again. Held: black until you let go, in both programs. After Power off, Reset starts it | short presses; the GBA staying off while Reset is held |
 
 ```
 F1 pass/fail:
@@ -154,13 +158,14 @@ F8 jitter:      240p GX ____ + ____   240p CPU ____ + ____   480p GX ____ + ____
 F9 pass/fail:   N64 pad __  late GameCube pad __  pulled out while held __
 F10 pass/fail:
 F11 pass/fail:  what the lines said after a blank screen:
+F12 pass/fail:  taps that started the game again __/10   black while held: this program __  SameBoy GC __   after Power off __
 ```
 
 ## Display lock
 
 *Lock to Game Boy Player* (Settings → Video) has only run in Dolphin with a simulated
 Game Boy Player. Set Refresh rate to the Game Boy's 59.73 Hz first; the setting isn't
-offered otherwise. While it is on, the in-game menu (X) has a fourth status line, such as
+offered otherwise. While it is on, the in-game menu (X) has one more status line, such as
 `Lock +4us lead 6.5ms 79`: the error, how long pictures are ready before they are
 shown, and the lines added or removed so far.
 

@@ -363,6 +363,7 @@ void SessionSettingsChanged(void)
 		gbp_set_audio(windows[settings.audio_window], 0, 0);
 	gbp_set_gb_lr(settings.gb_lr);
 	gbp_set_enhance(settings.rumble);
+	gbp_set_cart_watch(settings.cart_watch);
 	AudioSetLowLatency(settings.audio_buffer == AUDIOBUF_LOW);
 	resize = true;
 }
@@ -473,9 +474,31 @@ void SessionDiagnostics(char *out, unsigned size)
 	int n = snprintf(out, size, "%.2ffps %.0fHz %.0f%s %02X>%02X", st.frame_hz, st.audio_hz,
 	                 st.irqs ? irq_rate : pass_rate, st.irqs ? "irq" : "poll", st.control_before_power, c.raw);
 	if (st.sleeps && n > 0 && (unsigned)n < size)
-		n += snprintf(out + n, size - n, " sleep %u", (unsigned)st.sleeps);
-	if (st.cart_cuts && n > 0 && (unsigned)n < size)
-		snprintf(out + n, size - n, " cart %u", (unsigned)st.cart_cuts);
+		snprintf(out + n, size - n, " sleep %u", (unsigned)st.sleeps);
+}
+
+bool SessionCartridge(char *out, unsigned size)
+{
+	if (!running)
+		return false;
+	gbp_stats_t st;
+	gbp_get_stats(&st);
+	char time[16];
+	if (st.cart_drop_us < 1000000)
+		snprintf(time, sizeof time, "%ums", (unsigned)(st.cart_drop_us + 999) / 1000);
+	else
+		snprintf(time, sizeof time, "%.1fs", st.cart_drop_us / 1e6);
+	snprintf(out, size, "Cart out %ux, up to %s, irq %u", (unsigned)st.cart_drops, time, (unsigned)st.cart_irqs);
+	return st.cart_drops || st.cart_irqs;
+}
+
+bool SessionCartUnsteady(void)
+{
+	if (!running)
+		return false;
+	gbp_stats_t st;
+	gbp_get_stats(&st);
+	return st.cart_unsteady;
 }
 
 void SessionCounters(char *out, unsigned size)

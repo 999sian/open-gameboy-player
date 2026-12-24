@@ -13,7 +13,7 @@ and a cartridge in it.
 | L, R | L, R (not passed in GB mode; see Settings) |
 | X (pressed and released alone), or C left on an N64 pad | the menu |
 | L + R or R + Z together | in GB mode, the menu. A GBA game gets them itself |
-| the console's Reset button | the GBA's power switch: off while held, and for at least a second, so swap the cartridge then and release |
+| the console's Reset button | the GBA's power switch: off while held, and for at least a second, so swap the cartridge then and release. After *Power off* in the menu it switches the GBA on again |
 | B + X + Start | the same (a tap power-cycles the GBA); held for half a second, exit |
 | hold B while starting | 480i at the console's own timing, if the saved mode doesn't show |
 
@@ -68,6 +68,7 @@ when it takes effect. The .cli import is under More.
 | Opposite directions | Neutral cancels Left+Right and Up+Down coming from different sources (GBI SR's relaxed rule); one D-pad reporting both passes through |
 | Controller polling | GBI's `--poll`: Auto, once a field, 1000 … 100 Hz |
 | Reset hold | GBI's `--delay-reset`: after Reset the GBA stays off for 63 or 73 frames, and until Reset is let go. With Off, it stays off for a second |
+| Cartridge watch | Off (the default) or On. On cuts the GBA's power when the cartridge has been out for half a second, or when one is put into an empty slot, while the GBA is on; it comes on again by itself once a cartridge is in. It needs a cartridge whose signal is steady: if the signal goes away for longer than half a second by itself, the game starts again in the middle of play. If it was back within a second, that happens only once: the watch then stops until the next start, and the setting reads *On (signal unsteady)*. On or off, the menu counts, see below. Not yet tried on real hardware |
 
 ### BT.709
 
@@ -122,8 +123,7 @@ else is about the TV or the console and stays shared. The files are
 
 The menu shows frame rate, audio rate, interrupts per second (or polling
 passes when no interrupts arrived) and CONTROL before power-on and now.
-"sleep" and "cart" follow once the GBA has been woken from sleep, or a
-cartridge change has cut its power, and say how often.
+"sleep" follows once the GBA has been woken from sleep, and says how often.
 The next line counts skipped captures (Skip), audio voice restarts (Gaps),
 capture interrupt wait timeouts (T), mid-frame resynchronisations (R) and
 DSP interrupts with no message ready (DSP). The player checks for late DSP
@@ -131,11 +131,16 @@ messages at the next audio flush. Capture rates read zero during warmup or
 after 250 ms without data. Watch for changes during a slowdown. See
 `../docs/hardware-tests.md`.
 
+*Cart out 3x, up to 25ms, irq 1* appears once the console has seen the
+cartridge as taken out while the GBA was on: how often, for how long at most,
+and how many cartridge interrupts came. If it is there although nobody touched
+the cartridge, leave Cartridge watch off.
+
 ## Quick settings and recovery
 
 In Settings, choose a Quick preset with A. L and R open the detailed pages. The six choices cover LCD colour and motion trails, 2x nearest scaling, CRT scanlines, lower audio latency, smooth motion and direct CPU output. Match cartridge LCD on the Picture page uses the GB/GBC or GBA hardware mode to choose the GX colour profile.
 
-Power off and Exit ask for confirmation while the cartridge is running. Wait for the power-off indication before changing cartridges. If you take one out while the GBA is on, its power is cut, and it starts again by itself once a cartridge is in. The menu reports skipped capture frames and audio restarts. If video stalls, the session waits for incoming frames without automatically resetting the cartridge. Settings are verified before replacement and the prior file is kept as a backup.
+Power off and Exit ask for confirmation while the cartridge is running. Wait for the power-off indication before changing cartridges, or hold the Reset button while you do. The menu reports skipped capture frames and audio restarts. If video stalls, the session waits for incoming frames without automatically resetting the cartridge. Settings are verified before replacement and the prior file is kept as a backup.
 
 ## Layout
 

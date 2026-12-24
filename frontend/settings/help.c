@@ -76,6 +76,7 @@ const options_help_t options_help[] = {
 	{ "socd",              "What happens when opposite directions are held together." },
 	{ "poll",              "How often controllers are read. Higher: less lag." },
 	{ "reset_hold",        "The shortest time the game stays off after a reset." },
+	{ "cart_watch",        "Cuts the power when the cartridge is taken out during play." },
 	{ "gb_lr",             "Whether L and R reach games in Game Boy mode." },
 	{ "map_a",             "The GameCube button for the Game Boy's A." },
 	{ "map_b",             "The GameCube button for the Game Boy's B." },

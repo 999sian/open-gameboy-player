@@ -85,7 +85,7 @@ void UIOpenNotFound(void)
 
 /* The lines at the top of the menu: what is running, and counters for bug
  * reports. */
-#define STATUS_LINES 5
+#define STATUS_LINES 6
 _Static_assert(sizeof ((menu_item_t *)0)->label == 96, "status lines are labels");
 static unsigned status_lines(char lines[STATUS_LINES][96])
 {
@@ -93,12 +93,16 @@ static unsigned status_lines(char lines[STATUS_LINES][96])
 	SessionDescribe(lines[n++], sizeof lines[0]);
 	SessionDiagnostics(lines[n++], sizeof lines[0]);
 	SessionCounters(lines[n++], sizeof lines[0]);
+	if (SessionCartridge(lines[n], sizeof lines[0]))
+		n++;
 	if (settings.clock_lock)
 		FrontendLockStatus(lines[n++], sizeof lines[0]);
 	if (settings.speed_check)
 		SessionJitter(lines[n++], sizeof lines[0]);
 	return n;
 }
+
+static unsigned status_count; /* in the open menu */
 
 static void build_menu(int select)
 {
@@ -108,7 +112,7 @@ static void build_menu(int select)
 	snprintf(menu.hint, sizeof menu.hint, "A:select B:resume");
 	menu.clock = true;
 	char lines[STATUS_LINES][96];
-	unsigned count = status_lines(lines);
+	unsigned count = status_count = status_lines(lines);
 	for (unsigned i = 0; i < count; i++) {
 		menu_item_t *it = MenuAddHeader(&menu, lines[i]);
 		if (it)
@@ -578,8 +582,11 @@ void UIUpdate(bool menu_pressed)
 		char lines[STATUS_LINES][96];
 		unsigned count = status_lines(lines);
 		snprintf(menu.subtitle, sizeof menu.subtitle, "%s", SessionSubtitle());
-		for (unsigned i = 0; i < count && i < (unsigned)menu.count && menu.items[i].header; i++)
-			memcpy(menu.items[i].label, lines[i], sizeof lines[i]);
+		if (count != status_count && MenuSelected(&menu)) /* a line has come or gone */
+			build_menu(MenuSelected(&menu)->id);
+		else
+			for (unsigned i = 0; i < count && i < (unsigned)menu.count && menu.items[i].header; i++)
+				memcpy(menu.items[i].label, lines[i], sizeof lines[i]);
 	}
 }
 

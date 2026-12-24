@@ -137,6 +137,7 @@ void gbp_set_mono(bool on) { (void)on; }
 void gbp_set_audio(uint16_t w, uint8_t l, uint8_t r) { (void)w; (void)l; (void)r; }
 void gbp_set_gb_lr(bool on) { (void)on; }
 void gbp_set_enhance(bool on) { (void)on; }
+void gbp_set_cart_watch(bool on) { (void)on; }
 
 /* ---- The display ---- */
 

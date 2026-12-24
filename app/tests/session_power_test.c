@@ -236,20 +236,79 @@ static void test_the_power_switch_in_the_menu(void)
 	SessionStop();
 }
 
-static void test_the_cartridge_is_taken_out(void)
+static void watch(bool on)
+{
+	settings.cart_watch = on;
+	SessionSettingsChanged();
+}
+
+/* The cartridge's line in the menu: how often it was out, and up to how many
+ * ms. */
+static void was_out(int line, unsigned times, unsigned least, unsigned most)
+{
+	char text[96];
+	unsigned n = 0;
+	float t = 0;
+	char unit = 0;
+	checks++;
+	/* A row of the menu has 36 characters at 4:3. */
+	if (!SessionCartridge(text, sizeof text) || sscanf(text, "Cart out %ux, up to %f%c", &n, &t, &unit) != 3 ||
+	    n != times || t * (unit == 's' ? 1000 : 1) < least || t * (unit == 's' ? 1000 : 1) > most ||
+	    (unit == 's') != (least >= 1000) || strlen(text) > 36) {
+		failures++;
+		printf("FAIL %s:%d: \"%s\", not out %ux for %u to %u ms\n", __FILE__, line, text, times, least, most);
+	}
+}
+
+/* The watch is off unless the player asks for it: some cartridge's signal may
+ * not be steady, and the game would start again each time. It is counted. */
+static void test_the_signal_goes_away(void)
 {
 	char text[96];
 	start();
-	SessionDiagnostics(text, sizeof text);
-	CHECK(!strstr(text, "cart"));
+	CHECK(!SessionCartridge(text, sizeof text));
+	gbp_sim_hooks.no_cart = true; /* for two or three service passes */
+	console_run_us(600);
+	gbp_sim_hooks.no_cart = false;
+	run(100);
+	was_out(__LINE__, 1, 1, 1);
+	SessionStop();
 
+	start();
 	gbp_sim_hooks.no_cart = true;
-	CHECK(changes(1000) < 50);
+	run(25);
+	gbp_sim_hooks.no_cart = false;
+	CHECK(changes(3000) < 0);
+	SHOWS("");
+	was_out(__LINE__, 1, 16, 50);
+	gbp_sim_hooks.no_cart = true;
+	CHECK(changes(3000) < 0);
+	same(__LINE__, "the status", status, "");
+	was_out(__LINE__, 2, 2990, 3030);
+	CHECK(changes(10000) < 0);
+	was_out(__LINE__, 2, 12900, 13100);
+	gbp_sim_hooks.no_cart = false;
+	CHECK(changes(1000) < 0);
+	CHECK(counter > 1000); /* never started again */
+	SessionStop();
+
+	/* The next start counts from the beginning. */
+	start();
+	CHECK(!SessionCartridge(text, sizeof text));
+	SessionStop();
+}
+
+static void test_the_cartridge_is_taken_out(void)
+{
+	start();
+	watch(true);
+	run(3000);
+	gbp_sim_hooks.no_cart = true;
+	CHECK(changes(1000) > 0);
 	SHOWS(NO_CART);
 	CHECK(!counter);
 	CHECK(changes(5000) < 0);
-	SessionDiagnostics(text, sizeof text);
-	CHECK(strstr(text, " cart 1"));
+	was_out(__LINE__, 1, 5000, 6000);
 
 	gbp_sim_hooks.no_cart = false;
 	CHECK(changes(1000) < 30);
@@ -257,6 +316,18 @@ static void test_the_cartridge_is_taken_out(void)
 	int ms = changes(1000);
 	CHECK(ms > 280 && ms < 340);
 	STARTS_OVER();
+
+	/* Switched off while the slot is empty: on again without a cartridge. */
+	run(3000);
+	gbp_sim_hooks.no_cart = true;
+	CHECK(changes(1000) > 0);
+	SHOWS(NO_CART);
+	run(3000);
+	watch(false);
+	run(1000);
+	same(__LINE__, "the status", status, "");
+	gbp_sim_hooks.no_cart = false;
+	CHECK(changes(3000) < 0);
 	SessionStop();
 }
 
@@ -291,8 +362,10 @@ static void test_the_speed_check(void)
 	settings.speed_check = true;
 	run(2000);
 	CHECK(!strncmp(report[0], "Cartridge ", 10) && strstr(report[0], "/60"));
+	watch(true);
+	run(3000);
 	gbp_sim_hooks.no_cart = true;
-	run(100);
+	run(1000);
 	same(__LINE__, "the speed check", report[0], "Cartridge: measuring");
 	run(5000);
 	same(__LINE__, "the speed check", report[0], "Cartridge: measuring");
@@ -305,6 +378,7 @@ int main(void)
 	test_reset_in_the_menu();
 	test_the_reset_button();
 	test_the_power_switch_in_the_menu();
+	test_the_signal_goes_away();
 	test_the_cartridge_is_taken_out();
 	test_no_video();
 	test_the_speed_check();

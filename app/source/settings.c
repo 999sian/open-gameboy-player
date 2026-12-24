@@ -26,6 +26,7 @@
 #include "frontend.h"
 #include "state.h"
 #include "presets.h"
+#include "session.h"
 #include "profile.h"
 #include "video.h"
 #include "osd.h"
@@ -57,6 +58,7 @@ settings_t settings = {
 	.audio_swap   = 0,
 	.rumble       = 1,
 	.gb_lr        = 0,
+	.cart_watch   = 0,
 };
 
 char settings_active_video[48];
@@ -94,6 +96,11 @@ static const char *scale_name(void)
 		return zoom_tokens[settings.scaled_size];
 	snprintf(name, sizeof name, "%s (%ux fits)", zoom_tokens[settings.scaled_size], fits);
 	return name;
+}
+
+static const char *watch_name(void)
+{
+	return settings.cart_watch && SessionCartUnsteady() ? "On (signal unsteady)" : onoff_names[settings.cart_watch];
 }
 
 static bool strobe_available(void)    { return VideoRefreshRate() > 90.; }
@@ -137,6 +144,7 @@ const option_t settings_options[] = {
 	{ "socd",         "Opposite directions", "Controls", &settings.socd,     SOCD_COUNT,        table_socd_tokens, table_socd_names, APPLY_LIVE },
 	{ "poll",         "Controller polling", "Controls", &settings.poll,      POLL_COUNT,        table_poll_tokens, table_poll_names, APPLY_LIVE },
 	{ "reset_hold",   "Reset hold",       "Controls", &settings.reset_hold,  RHOLD_COUNT,       table_reset_hold_tokens, table_reset_hold_names, APPLY_LIVE },
+	{ "cart_watch",   "Cartridge watch",  "Controls", &settings.cart_watch,  N(onoff_tokens),   onoff_tokens,   onoff_names,   APPLY_LIVE, NULL, watch_name },
 };
 const unsigned settings_option_count = N(settings_options);
 

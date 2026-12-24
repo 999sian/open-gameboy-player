@@ -55,6 +55,12 @@ const char *SessionSubtitle(void);
  * sleeps answered, and how often a cartridge change cut the power. */
 void SessionDiagnostics(char *out, unsigned size);
 void SessionCounters(char *out, unsigned size);
+/* How often the console saw the cartridge as taken out while the GBA was on,
+ * for how long at most, and how many interrupts said so. False if never. */
+bool SessionCartridge(char *out, unsigned size);
+/* The cartridge watch has stopped until the next start: the cartridge's
+ * signal can't be trusted. */
+bool SessionCartUnsteady(void);
 /* How unevenly pictures and draws have come lately, for the speed check. */
 void SessionJitter(char *out, unsigned size);
 
