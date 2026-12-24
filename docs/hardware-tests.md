@@ -144,7 +144,7 @@ These faults were found and fixed with a simulated Game Boy Player in Dolphin.
 | F9 | **N64 pad** | Only an N64 pad connected from the start, any port. Every button; C left; then a GameCube pad plugged into another port while running; then pull the N64 pad out while holding a direction | All buttons arrive (Z is Select), C left opens the menu, and the GameCube pad works without a restart. v0.2.0: neither did. Pulled out, the N64 pad's direction stops | starting pads through `GBAInit()`. Dolphin has no N64 pads |
 | F10 | **GBA as controller** | A GBA on the link cable, no cartridge in it, switched on while a game runs; then off and on again | Its screen says *Open GameBoy Player* and its port. All ten buttons arrive, L and R the right way round; in a Game Boy game L + R opens the menu | the link program beside the Game Boy Player |
 | F11 | **Speed check in a Game Boy game** | Speed check = On, a Game Boy game that blanks its screen between places, such as going through a door. Look at both lines just after it | Either nothing happens, or *Cartridge: measuring* shows for a second. Note which. The GameCube line never says lost | whether the pictures stop while a Game Boy game has its screen off. **Unknown on hardware** |
-| F12 | **Reset button** | Reset hold = Off. Tap the console's Reset button as briefly as you can, ten times, a few seconds apart. Then hold it for five seconds, with this program and with SameBoy GC's Game Boy Player mode. Then Power off in the menu, close the menu, tap Reset | Every tap starts the game again. Held: black until you let go, in both programs. After Power off, Reset starts it | short presses; the GBA staying off while Reset is held |
+| F12 | **Reset button** | Reset hold = Off. Tap the console's Reset button as briefly as you can, ten times, a few seconds apart. Then hold it for five seconds, with this program and with SameBoy GC's Game Boy Player mode. Then Power off in the menu, close the menu, tap Reset | Every tap starts the game again. Held: a still picture without sound until you let go, in both programs. After Power off, Reset starts it | short presses; the GBA staying off while Reset is held |
 
 ```
 F1 pass/fail:
@@ -158,7 +158,7 @@ F8 jitter:      240p GX ____ + ____   240p CPU ____ + ____   480p GX ____ + ____
 F9 pass/fail:   N64 pad __  late GameCube pad __  pulled out while held __
 F10 pass/fail:
 F11 pass/fail:  what the lines said after a blank screen:
-F12 pass/fail:  taps that started the game again __/10   black while held: this program __  SameBoy GC __   after Power off __
+F12 pass/fail:  taps that started the game again __/10   still while held: this program __  SameBoy GC __   after Power off __
 ```
 
 ## Display lock
