@@ -38,6 +38,7 @@ library inlines into the emulator as the files did before they moved, and
 | `settings/tables.h` | The settings both programs share beyond the display ones, with their tokens and menu names: interpolation, colour profile, and the Speedrun / High-Fidelity options (video buffering, copy filter, blend, polling, input viewer, SOCD, sound buffer, reset hold, colour space, chroma siting, picture writer), plus the numbers behind them (`TableVFilterTaps` with GBI's formulas, `TablePollRate`, `TableBlendWeight`, `TableResetHoldFrames`) |
 | `settings/presets.h` | Profiles (Standard, Speedrun, High-Fidelity) and display presets as bundles of `key = value` pairs, per program (`PRESET_HOST_EMU`, `PRESET_HOST_GBP`). `PresetsInit` with the program's table; `PresetsOptionChanged` after a menu change, `PresetsSet` for `settings.ini` lines (a `profile` line applies its bundle where it stands); `PresetsProfileValueName` shows *Custom* when a setting differs |
 | `settings/cli.h` | `CLIImport`: a GBI `.cli` file onto a settings table, reporting each argument applied or ignored |
+| `settings/safe_file.h` | Writing settings, saves and the program itself so that a power cut or a card that refuses to write leaves the old version or the new one, and the next try works: `StorageReplace`, `StorageRecover` before reading, `StorageInstall`, `StorageForget` before the card is unmounted |
 | `video/colour.h` | Output colour spaces (GBI HF): BT.709 on the GX path by pre-compensating the picture, and the CPU writer (`ColourWrite`) for the others, with chroma siting |
 | `input/socd.h`, `input/reset_hold.h` | Opposite-direction cancelling (GBI SR's relaxed rule) and the reset hold (`--delay-reset`) |
 
@@ -52,5 +53,4 @@ Everything here is under the Mozilla Public License 2.0 except where noted. Each
 - `ui/ui_draw.c`: its texture and blend setup is derived from emgba's `gx_font.c`, MPL 2.0.
 - `video/vi_rice.c`, `vi_rice.h`: derived from libogc-rice's `video.c` and `si.c`, BSD 3-clause licence.
 - `gba/`: the GBA controller program, MIT licence (`gba/LICENSE`). Its font is public domain.
-- `ui/`, `video/interp.*`, `video/osd.*`, `settings/safe_file.*`: written for SameBoy GC and
-  moved here under MPL 2.0.
+- `ui/`, `video/interp.*`, `video/osd.*`: written for SameBoy GC and moved here under MPL 2.0.

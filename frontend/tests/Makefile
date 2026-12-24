@@ -9,7 +9,7 @@ CFLAGS += -std=c11 -D_DEFAULT_SOURCE -Wall -Wextra -Wno-missing-field-initialize
 SRC := ../settings/game.c ../settings/help.c ../settings/options.c ../settings/presets.c ../settings/tables.c ../settings/cli.c ../input/socd.c ../input/reset_hold.c ../video/display_auto.c
 
 .PHONY: test clean
-test: settings_test menu_test trigger_test vi_lock_test fit_scale_test menu_chord_test profile_test preview_matrix_test cpu_draw_test
+test: settings_test menu_test trigger_test vi_lock_test fit_scale_test menu_chord_test profile_test preview_matrix_test cpu_draw_test safe_file_test
 	./settings_test
 	./menu_test
 	./trigger_test
@@ -19,6 +19,7 @@ test: settings_test menu_test trigger_test vi_lock_test fit_scale_test menu_chor
 	./profile_test
 	./preview_matrix_test
 	./cpu_draw_test
+	./safe_file_test
 	./check_passes.sh
 	./check_help.sh ../../app/source/settings.c
 
@@ -50,5 +51,9 @@ preview_matrix_test: preview_matrix_test.c ../video/preview_matrix.h ../video/pr
 cpu_draw_test: cpu_draw_test.c ../ui/cpu_draw.c ../ui/cpu_draw.h ../video/cache_block.h
 	$(CC) $(CFLAGS) -DCACHE_BLOCK_TEST -o $@ cpu_draw_test.c ../ui/cpu_draw.c
 
+# It takes the source in, to put a card of its own under it.
+safe_file_test: safe_file_test.c ../settings/safe_file.c ../settings/safe_file.h
+	$(CC) $(CFLAGS) -o $@ safe_file_test.c
+
 clean:
-	rm -f settings_test menu_test trigger_test vi_lock_test fit_scale_test menu_chord_test profile_test preview_matrix_test cpu_draw_test
+	rm -f settings_test menu_test trigger_test vi_lock_test fit_scale_test menu_chord_test profile_test preview_matrix_test cpu_draw_test safe_file_test
