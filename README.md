@@ -1,17 +1,18 @@
 # Open GameBoy Player
 
-Free, open-source software for the Game Boy Player on the Nintendo GameCube. It runs Game Boy, Game Boy Color and Game Boy Advance cartridges on the real hardware and handles the picture, sound and controllers.
+Open source software for the GameCube's Game Boy Player. Use it instead of the start-up disc to play Game Boy, Game Boy Color and GBA cartridges.
 
-**Status:** early development. Earlier builds have run on a real GameCube with a Game Boy Player. The current release has been tested in Dolphin and by the host tests only.
+Still early. The latest release runs on a real GameCube, but I haven't checked every feature on it.
 
 ## Features
 
 - Standard, Speedrun and High-Fidelity profiles
-- 240p, 480i, 480p and 960i, including the Game Boy's own 59.73 Hz refresh rate
-- Filters, colour profiles, frame interpolation and presets for common scalers
-- Input viewer, frame counter and live diagnostics
-- Import of Game Boy Interface `.cli` files
-- GameCube and N64 controllers, or a Game Boy Advance on a link cable
+- 240p, 480i, 480p, 960i
+- Filters and colour profiles
+- Rumble in GBA games that support it
+- Input viewer and frame counter
+- Can import Game Boy Interface `.cli` files
+- GameCube pad, N64 pad, or a GBA on a link cable
 
 ## Install
 
@@ -19,7 +20,7 @@ Free, open-source software for the Game Boy Player on the Nintendo GameCube. It 
 2. Extract it to the root of your SD card.
 3. Start `apps/open-gameboy-player/default.dol` from Swiss or another loader, with a cartridge in the Game Boy Player.
 
-It plays cartridges, including flash carts. It can't run ROM files from the GameCube's SD card. For Game Boy and Game Boy Color ROMs, use [SameBoy GC](https://github.com/999sian/sameboy-gc).
+Flash carts work too. It can't load ROMs from the SD card. For Game Boy and Game Boy Color ROMs use [SameBoy GC](https://github.com/999sian/sameboy-gc).
 
 ## Main controls
 
@@ -32,13 +33,13 @@ It plays cartridges, including flash carts. It can't run ROM files from the Game
 | B + X + Start, or the Reset button | restart the GBA |
 | hold B at power-on | start in 480i if the picture doesn't show |
 
-The [app guide](app/README.md) covers every setting.
+All settings are in the [app guide](app/README.md).
 
 ## Reporting a slowdown or freeze
 
-Turn on **Speed check** (Settings, Picture page) and play until it slows down. `Cartridge 45/60` with `GameCube OK` means the game or the flash cart is slow, not Open GameBoy Player. If the GameCube line reports lost pictures or sound gaps, please open an issue with a photo of it.
+Turn on **Speed check** (Settings, Picture page) and play until it slows down. If it says `Cartridge 45/60` and `GameCube OK`, the game or flash cart is slow. If the GameCube line shows lost pictures or sound gaps, open an issue with a photo of it.
 
-Also open the menu and take a photo of the counters under the frame rate, then another a few seconds later. Include the game, the profile, and your cartridge or flash cart.
+A photo of the numbers in the menu helps too. Say which game, profile and cartridge you used.
 
 ## Build
 
@@ -62,7 +63,7 @@ make -C frontend/tests test
 
 ## How it was written
 
-Game Boy Interface is closed source. Its binaries were studied to work out how the Game Boy Player hardware and GBI's features behave, and that was written down as notes covering register maps, data formats, timings and algorithms. Open GameBoy Player is written from those notes and from open-source code: emgba (MPL 2.0) and libogc-rice (BSD 3-clause). Comments that cite `gbi-notes` refer to those notes, which aren't published here.
+Game Boy Interface (GBI) is closed source. Its binaries were reverse engineered to find out how the Game Boy Player and GBI's features work, and notes were made from that. This code is written from those notes, plus open source code from emgba (MPL 2.0) and libogc-rice (BSD 3-clause). The notes aren't published. Comments in the code call them `gbi-notes`.
 
 ## Licence
 
