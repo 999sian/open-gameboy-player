@@ -41,9 +41,12 @@ int LWP_SemDestroy(sem_t sem);
 int LWP_SemPost(sem_t sem);
 int LWP_SemTimedWait(sem_t sem, const struct timespec *limit);
 
-/* Only one of the two threads runs at a time (console.c). */
-#define _CPU_ISR_Disable(level)  ((void)((level) = 0))
-#define _CPU_ISR_Restore(level)  ((void)(level))
+/* Only one of the two threads runs at a time (console.c), so there is nothing
+ * to keep out. The tests just check that interrupts are off where they should
+ * be (guard.c). */
+extern uint32_t console_isr_off;
+#define _CPU_ISR_Disable(level)  ((void)((level) = console_isr_off, console_isr_off = 1))
+#define _CPU_ISR_Restore(level)  ((void)(console_isr_off = (level)))
 
 typedef struct frame_context frame_context;
 static inline void DCFlushRange(void *p, uint32_t n)      { (void)p; (void)n; }

@@ -70,6 +70,7 @@ static gbp_rumble_t rumble;  /* the service thread's */
 static uint32_t logo_frames; /* in a row, up to the newest frame */
 
 static gbp_control_t control;
+static uint8_t last_control; /* CONTROL as the pass before read it, or power_on() wrote it */
 static gbp_stats_t stats;
 
 static gbp_frame_t *frames;  /* GBP_FRAME_RING */
@@ -317,7 +318,7 @@ static void irq_enable(bool on)
 	else
 		__MaskIrq(IRQMASK(IRQ_PI_HSP));
 #else
-	(void)on;
+	gbp_sim_irq = on;
 #endif
 }
 
@@ -355,7 +356,8 @@ static void power_on(void)
 	reg_write16(GBP_REG_KEYPAD, 0);
 	uint8_t v = reg_read8(GBP_REG_CONTROL);
 	stats.control_before_power = v;
-	reg_write8(GBP_REG_CONTROL, (uint8_t)GBP_POWER_ON(v));
+	last_control = (uint8_t)GBP_POWER_ON(v);
+	reg_write8(GBP_REG_CONTROL, last_control);
 	switched(true);
 	stats.power_ons++;
 	memset(&control, 0, sizeof control);
@@ -398,6 +400,8 @@ static void service_pass(void)
 	bus_read(GBP_REG_IRQ, line_buf, GBP_LINE);
 	uint16_t status = gbp_decode16(line_buf);
 	stats.last_status = status;
+	if (status & GBP_IRQ_GAMEPAK)
+		stats.cart_irqs++;
 
 	/* Queue the data it announces; they complete before the next
 	 * synchronous transfer returns. */
@@ -437,7 +441,16 @@ static void service_pass(void)
 	};
 	control = c;
 
-	bool blocked = c.gb_mode || c.link_port || !(link_enabled || rumble.active);
+	/* Written back wrong, the supply bits or the interrupt mask would switch
+	 * the GBA off or silence it. So if they read differently from the pass
+	 * before, CONTROL and SIOCTL aren't written in this pass, and no link
+	 * word goes out. If the next pass reads the same, it is written back as
+	 * read. Only a change counts, not what the bits say: nobody has seen yet
+	 * what they show in normal play. */
+	bool changed = (ctl ^ last_control) & (GBP_CTRL_POWER_MASK | GBP_CTRL_IRQ_MASK);
+	last_control = ctl;
+
+	bool blocked = changed || c.gb_mode || c.link_port || !(link_enabled || rumble.active);
 	uint32_t word;
 	bool send = false;
 	if (!blocked && link_head != link_tail) {
@@ -454,10 +467,12 @@ static void service_pass(void)
 		bus_write(GBP_REG_SIODATA, line_buf, GBP_LINE);
 		sioctl |= GBP_SIOCTL_START;
 	}
-	ctl = (uint8_t)((ctl & ~GBP_CTRL_LINK_BLOCKED) | (blocked ? GBP_CTRL_LINK_BLOCKED : 0));
-	gbp_encode8(line_buf, ctl);
-	gbp_encode8(line_buf + GBP_LINE, sioctl);
-	bus_write(GBP_REG_CONTROL_SIOCTL, line_buf, 2 * GBP_LINE);
+	if (!changed) {
+		ctl = (uint8_t)((ctl & ~GBP_CTRL_LINK_BLOCKED) | (blocked ? GBP_CTRL_LINK_BLOCKED : 0));
+		gbp_encode8(line_buf, ctl);
+		gbp_encode8(line_buf + GBP_LINE, sioctl);
+		bus_write(GBP_REG_CONTROL_SIOCTL, line_buf, 2 * GBP_LINE);
+	}
 
 	/* Frame assembly. */
 	uint64_t now = gettime();
@@ -570,6 +585,7 @@ bool gbp_start(const gbp_config_t *cfg)
 	logo_frames = 0;
 	keys = 0;
 	gbp_power_start(&power, now_us());
+	gbp_set_cart_watch(cfg->cart_watch);
 	quit = false;
 	power_off_on_exit = true;
 
@@ -660,6 +676,14 @@ void gbp_set_enhance(bool on)
 	_CPU_ISR_Restore(level);
 }
 
+void gbp_set_cart_watch(bool on)
+{
+	uint32_t level;
+	_CPU_ISR_Disable(level);
+	gbp_power_watch(&power, now_us(), on);
+	_CPU_ISR_Restore(level);
+}
+
 gbp_motors_t gbp_get_motors(void)
 {
 	uint32_t level;
@@ -716,6 +740,9 @@ void gbp_get_stats(gbp_stats_t *out)
 	_CPU_ISR_Disable(level);
 	*out = stats;
 	out->cart_cuts = power.cart_cuts;
+	out->cart_drops = power.cart_drops;
+	out->cart_drop_us = power.cart_drop_us;
+	out->cart_unsteady = power.cart_unsteady;
 	uint64_t now = gettime();
 	out->frame_hz = gbp_rate_read(&frame_rate, now, secs_to_ticks(1));
 	out->audio_hz = gbp_rate_read(&audio_rate, now, secs_to_ticks(1));

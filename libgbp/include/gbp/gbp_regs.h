@@ -84,7 +84,7 @@
 
 /* ---- IRQ register (16-bit) -------------------------------------------- */
 #define GBP_IRQ_LINK             0x0001u    /* [likely name] not used */
-#define GBP_IRQ_GAMEPAK          0x0004u    /* Game Pak event [likely name] not used */
+#define GBP_IRQ_GAMEPAK          0x0004u    /* Game Pak event [likely name] only counted */
 #define GBP_IRQ_SLEEP            0x0010u    /* the GBA entered stop mode [likely] */
 #define GBP_IRQ_LINK_RX          0x0040u    /* link word received [confirmed] */
 #define GBP_IRQ_VIDEO            0x0100u    /* video chunk ready [confirmed] */
@@ -121,14 +121,22 @@
 /* A cartridge that was just put in gets power once it has been there for this
  * long without a break. [Start-up Disc: 61 ticks of 5 ms] */
 #define GBP_CART_SETTLE_MS       305u
-/* A cartridge change while the GBA is on cuts the power. 0 turns that off, to
- * try if a game restarts by itself although its cartridge is in. */
-#ifndef GBP_CART_WATCH
-#define GBP_CART_WATCH           1
-#endif
-/* How long such a change must last to count. Some cartridges may use the line
- * behind GBP_CTRL_CART for interrupts. [our choice] */
+/* For the cartridge watch (gbp_config_t.cart_watch), a cartridge is in once
+ * the bit has been set for this long without a break, and out once it has been
+ * clear for this long. Shorter changes are only counted: contacts bounce, and
+ * some cartridges may use the line behind GBP_CTRL_CART for interrupts.
+ * [our choice] */
 #define GBP_CART_STEADY_MS       20u
+#define GBP_CART_OUT_MS          500u
+/* A change cuts the power. If the bit goes back sooner than this after the
+ * cut, and stays that way, no hand did that, and the watch gives up.
+ * [our choice] */
+#define GBP_CART_BACK_MS         500u       /* set again after "out" */
+#define GBP_CART_GONE_MS         100u       /* clear again after "in" */
+/* It also gives up if the bit still reads differently this long after power-on
+ * than it did before: it follows the power then. An empty slot is watched only
+ * from this moment on. [our choice] */
+#define GBP_CART_START_MS        2000u
 
 /* ---- KEYPAD (16-bit, 1 = pressed) [confirmed; confirmed-hw] ----------- */
 /* GBA KEYINPUT order, except that L and R are swapped (L = bit 8). */

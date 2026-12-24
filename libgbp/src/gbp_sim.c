@@ -33,10 +33,11 @@ static struct {
 	uint8_t seen;             /* GBP_SIMULATE == 3: the newest frames' keys, a bit each */
 	bool unlocked, word_ready;
 	uint8_t sio_step;
-	uint32_t word;            /* the reply */
+	uint32_t sent, word;      /* the driver's word, and the reply */
 } sim = { .sx = 70, .sy = 60, .control = 0x90 };
 
 gbp_sim_hooks_t gbp_sim_hooks;
+bool gbp_sim_irq;
 
 #ifndef GBP_SIM_PPM
 #define GBP_SIM_PPM 0
@@ -172,6 +173,8 @@ static uint16_t irq_status(void)
 		return 0;
 	if (sim.sleep_pending)
 		status |= GBP_IRQ_SLEEP;
+	if (gbp_sim_hooks.cart_irq)
+		status |= GBP_IRQ_GAMEPAK;
 	if (sim.asleep)
 		return status;
 	if (sim.word_ready)
@@ -189,7 +192,9 @@ static uint16_t irq_status(void)
 
 static uint8_t control_read(void)
 {
-	uint8_t c = sim.control;
+	sim.control ^= gbp_sim_hooks.upset;
+	gbp_sim_hooks.upset = 0;
+	uint8_t c = sim.control | gbp_sim_hooks.always_set;
 	if (!gbp_sim_hooks.no_cart && gettime() >= sim.cart_back)
 		c |= GBP_CTRL_CART;
 	if (gbp_sim_hooks.link_port)
@@ -198,6 +203,10 @@ static uint8_t control_read(void)
 	if (powered())
 		c |= GBP_CTRL_GB_MODE;
 #endif
+	if (powered()) {
+		c ^= gbp_sim_hooks.misread;
+		gbp_sim_hooks.misread = 0;
+	}
 	return c;
 }
 
@@ -278,12 +287,14 @@ void gbp_sim_write(uint32_t offset, const uint8_t *buf, uint32_t len)
 			}
 			case GBP_IDX_SIOCTL:
 				sim.sioctl = (uint8_t)(gbp_decode8(line) & 0x7F);
-				break;
 #if GBP_SIMULATE == 3
-			case GBP_IDX_SIODATA:
-				sio_word((uint32_t)line[0] << 24 | line[1] << 16 | line[2] << 8 | line[3]);
-				break;
+				if (gbp_decode8(line) & GBP_SIOCTL_START)
+					sio_word(sim.sent);
 #endif
+				break;
+			case GBP_IDX_SIODATA:
+				sim.sent = (uint32_t)line[0] << 24 | line[1] << 16 | line[2] << 8 | line[3];
+				break;
 			case GBP_IDX_KEYPAD: {
 				uint16_t k = line16(line);
 				/* The wake combination: L+R+Select, then L+R. */
@@ -298,8 +309,11 @@ void gbp_sim_write(uint32_t offset, const uint8_t *buf, uint32_t len)
 				break;
 			}
 			case GBP_IDX_IRQ:
+				/* Write 1 to clear. */
 				if (line16(line) & GBP_IRQ_SLEEP)
-					sim.sleep_pending = false; /* write 1 to clear */
+					sim.sleep_pending = false;
+				if (line16(line) & GBP_IRQ_GAMEPAK)
+					gbp_sim_hooks.cart_irq = false;
 				break;
 		}
 	}

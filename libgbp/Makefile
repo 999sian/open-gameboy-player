@@ -50,6 +50,10 @@ HOSTCFLAGS ?= -O1 -g
 # The whole driver, against the simulated Game Boy Player and a stand-in for
 # libogc2 (tests/host).
 DRIVER_TESTS := $(basename $(notdir $(wildcard $(LIBGBP)tests/gbp_driver*_test.c)))
+# The functions that tests/host/guard.c keeps an eye on. This needs a linker
+# that knows --wrap, as GNU's and LLVM's do.
+GUARDED      := gbp_power_request gbp_power_watch gbp_power_step gbp_power_switched gbp_power_state \
+                gbp_sim_write
 test:
 	@mkdir -p $(GBP_BUILD)/host
 	$(HOSTCC) $(HOSTCFLAGS) -std=c11 -Wall -Wextra -Werror -fsanitize=address,undefined \
@@ -58,22 +62,20 @@ test:
 	$(HOSTCC) $(HOSTCFLAGS) -std=c11 -Wall -Wextra -Werror -fsanitize=address,undefined \
 		-I$(LIBGBP)include -o $(GBP_BUILD)/host/gbp_rumble_test \
 		$(LIBGBP)tests/gbp_rumble_test.c $(LIBGBP)src/gbp_rumble.c
-	@set -e; for watch in 1 0; do \
-		$(HOSTCC) $(HOSTCFLAGS) -std=c11 -Wall -Wextra -Werror -fsanitize=address,undefined \
-			-DGBP_CART_WATCH=$$watch -I$(LIBGBP)include -I$(LIBGBP)src \
-			-o $(GBP_BUILD)/host/gbp_power_test \
-			$(LIBGBP)tests/gbp_power_test.c $(LIBGBP)src/gbp_power.c; \
-		$(GBP_BUILD)/host/gbp_power_test; \
-	done
+	$(HOSTCC) $(HOSTCFLAGS) -std=c11 -Wall -Wextra -Werror -fsanitize=address,undefined \
+		-I$(LIBGBP)include -I$(LIBGBP)src -o $(GBP_BUILD)/host/gbp_power_test \
+		$(LIBGBP)tests/gbp_power_test.c $(LIBGBP)src/gbp_power.c
 	$(GBP_BUILD)/host/gbp_codec_test
 	$(GBP_BUILD)/host/gbp_rumble_test
+	$(GBP_BUILD)/host/gbp_power_test
 	@set -e; for t in $(DRIVER_TESTS); do \
 		echo "$$t"; \
 		$(HOSTCC) $(HOSTCFLAGS) -std=gnu11 -Wall -Wextra -Werror -Wno-unused-parameter \
 			-fsanitize=address,undefined -DGBP_SIMULATE=3 \
 			-I$(LIBGBP)tests/host -I$(LIBGBP)include -I$(LIBGBP)src \
-			-o $(GBP_BUILD)/host/$$t $(LIBGBP)tests/$$t.c $(LIBGBP)tests/host/console.c \
-			$(addprefix $(LIBGBP)src/,$(SRCS)) -lm -lpthread; \
+			-o $(GBP_BUILD)/host/$$t $(LIBGBP)tests/$$t.c \
+			$(LIBGBP)tests/host/console.c $(LIBGBP)tests/host/guard.c \
+			$(addprefix $(LIBGBP)src/,$(SRCS)) $(GUARDED:%=-Wl,--wrap=%) -lm -lpthread; \
 		$(GBP_BUILD)/host/$$t; \
 	done
 

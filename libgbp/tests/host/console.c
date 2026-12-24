@@ -28,6 +28,8 @@ static void *thread_arg;
 static uint64_t now = 40500000, wake; /* ticks; 0 can mean "never" in the driver */
 static uint32_t posted, posted_max;
 
+uint32_t console_isr_off;
+
 uint64_t gettime(void)
 {
 	return now;

@@ -209,6 +209,20 @@ static void test_a_block_during_the_greeting(void)
 	gbp_stop();
 }
 
+/* Nobody has a reading of CONTROL in normal play from a real player. The driver
+ * doesn't write it back in a pass in which 0x10 has changed, but a player that
+ * always shows it must be able to rumble all the same. */
+static void test_a_player_that_always_reads_0x10_as_1(void)
+{
+	start(0x40000026);
+	gbp_sim_hooks.always_set = GBP_CTRL_IRQ_MASK;
+	gbp_reset();
+	console_run_ms(1500); /* off for a second, and then the greeting */
+	CHECK(gbp_power() && gbp_get_control().raw & GBP_CTRL_IRQ_MASK);
+	EXPECT(true, ON, STOP, STOP, STOP);
+	gbp_stop();
+}
+
 /* Each controller has its own command in an answer. None of these words may
  * break the connection. */
 static void test_every_port(void)
@@ -248,6 +262,7 @@ int main(void)
 	test_a_late_answer();
 	test_a_flickering_bit_does_no_harm();
 	test_a_block_during_the_greeting();
+	test_a_player_that_always_reads_0x10_as_1();
 	test_every_port();
 	printf("driver rumble: %u checks, %u failures\n", checks, failures);
 	return failures != 0;

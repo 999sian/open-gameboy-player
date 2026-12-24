@@ -29,13 +29,15 @@ How it works, briefly:
   decoded in the DMA completion callback.
 - The service thread runs at `LWP_PRIO_TIME_CRITICAL` with no time slicing.
   Callbacks run on it: keep them short, and never do file I/O there.
-- Once off, the GBA stays off for at least a second. Taking the cartridge out,
-  or putting one into an empty slot, cuts the power, and the GBA starts again
-  by itself when a cartridge is in. `gbp_get_state` tells why it is off. After
-  three such cuts in a row, each within a minute of power-on, the driver
-  stops watching the cartridge until the next `gbp_start`. So a cartridge that
-  only seems to come out can still be played. The rules are in
-  `src/gbp_power.c`.
+- Once off, the GBA stays off for at least a second, and until the contacts of
+  a cartridge that was just put in have settled. `gbp_get_state` tells why it
+  is off.
+- With `cart_watch`, which is off by default, taking the cartridge out or
+  putting one into an empty slot cuts the power, and the GBA starts again by
+  itself when a cartridge is in. If the cartridge signal follows the power, or
+  goes back right after such a cut, the driver stops watching it until the
+  next `gbp_start`, so a cartridge that only seems to come out can still be
+  played. The rules are in `src/gbp_power.c`.
 
 Frames are 240x160 RGB555 with red in the high bits. The driver unpacks
 each four-row chunk and computes its checksum in one pass. The 40 sums
@@ -75,7 +77,9 @@ so they can be tried with `make GBP_CFLAGS=-D...`:
 - `GBP_FRAME_START_MASK=0x80800000u`: the stricter frame-start test (both copies), if
   byte 1 alone gives false starts.
 - `GBP_RESET_OFF_MS`: the shortest time the power stays off (1000).
-- `GBP_CART_WATCH=0`: if a game restarts by itself although its cartridge is in.
-  A cartridge change then no longer cuts the power.
 
-At run time: the audio window and streams (`gbp_set_audio`).
+At run time: the audio window and streams (`gbp_set_audio`), and the cartridge
+watch (`gbp_set_cart_watch`). Nobody has measured the cartridge signal yet.
+`gbp_get_stats` tells how steady it is, with the watch on or off: how often it
+went away during play (`cart_drops`), for how long at most (`cart_drop_us`),
+and how many passes reported a cartridge interrupt (`cart_irqs`).

@@ -95,6 +95,11 @@ typedef struct {
 	 * wait for while their logo shows, then ask what the motors should do
 	 * (gbp_get_motors). The link tunnel is in use from then on. */
 	bool enhance;
+	/* Cut the power when the cartridge is changed while the GBA is on, so
+	 * that none goes into a slot with power (see gbp_set_power). Nobody has
+	 * measured yet how steady the signal behind it is, and a false alarm
+	 * restarts the game: look at the cart_ counters in gbp_stats_t first. */
+	bool cart_watch;
 } gbp_config_t;
 
 /* The CONTROL register, decoded. */
@@ -118,7 +123,14 @@ typedef struct {
 	uint32_t link_words;  /* words received */
 	uint32_t sleeps;      /* GBA stop-mode notifications answered */
 	uint32_t power_ons;
-	uint32_t cart_cuts;   /* times a cartridge change cut the power */
+	uint32_t cart_cuts;   /* times a cartridge change cut the power (cart_watch) */
+	uint32_t cart_drops;  /* times the cartridge signal went away while the GBA was on, however
+	                       * short; like the next two, counted with cart_watch off, too */
+	uint32_t cart_drop_us; /* the longest of those times; one still going on counts with its
+	                       * time so far (UINT32_MAX: 71 minutes or more) */
+	uint32_t cart_irqs;   /* service passes that reported GBP_IRQ_GAMEPAK */
+	bool cart_unsteady;   /* cart_watch has given up until the next gbp_start(): the signal
+	                       * can't be trusted */
 	uint32_t logos;       /* Game Boy Player logo frames seen */
 	uint16_t last_status; /* IRQ register, last pass */
 	uint8_t control_before_power; /* CONTROL read just before the last power-on (0x90/0x92 expected) */
@@ -158,24 +170,29 @@ bool gbp_running(void);
 
 /* GBA key mask (GBP_KEY_*: L is bit 8, R bit 9), sent every pass. */
 void gbp_set_keys(uint16_t keys);
-/* Live changes to the gbp_config_t fields of the same names. */
+/* Live changes to the gbp_config_t fields of the same names. Without the
+ * cartridge watch nothing waits for a cartridge: if it is switched off in
+ * GBP_STATE_NO_CART, the GBA comes on again. */
 void gbp_set_mono(bool mono);
 void gbp_set_audio(uint16_t window, uint8_t left, uint8_t right);
 void gbp_set_gb_lr(bool pass);
 void gbp_set_enhance(bool on);
+void gbp_set_cart_watch(bool on);
 /* Power switch. Off masks the device interrupt and removes power; on
  * repeats the power-on sequence, so the GBA cold-boots. GBI keeps the power
  * off for as long as the Reset button (or B+X+Start) is held.
  *
  * Once off, for whatever reason, the power stays off for GBP_RESET_OFF_MS,
- * and until a cartridge that was just put in has settled. "On" waits for
- * that; the call returns at once.
+ * and until the contacts of a cartridge that was just put in have settled.
+ * "On" waits for that; the call returns at once.
  *
- * Taking the cartridge out cuts the power, and so does putting one into an
- * empty slot. The GBA then comes on again by itself once a cartridge is in.
- * To have it on with an empty slot, switch it off and on, or gbp_reset().
- * After three such cuts in a row, each within a minute of power-on, the
- * cartridge isn't watched any more until the next gbp_start(). */
+ * With config.cart_watch, taking the cartridge out cuts the power, and so
+ * does putting one into an empty slot. The GBA then comes on again by itself
+ * once a cartridge is in. To have it on with an empty slot, switch it off and
+ * on, or gbp_reset(). If the cartridge signal follows the power, or goes back
+ * right after such a cut, no hand did that: the GBA plays on, and the watch
+ * is over until the next gbp_start() (gbp_stats_t.cart_unsteady). Without
+ * config.cart_watch a cartridge change never cuts the power. */
 void gbp_set_power(bool on);
 /* On, and not waiting to come on. */
 bool gbp_power(void);
@@ -187,7 +204,8 @@ typedef enum {
 	GBP_STATE_OFF,        /* switched off by the program, or not started */
 	GBP_STATE_ON,
 	GBP_STATE_RESTARTING, /* off for now; comes on by itself */
-	GBP_STATE_NO_CART,    /* the cartridge was taken out; comes on once one is in */
+	GBP_STATE_NO_CART,    /* off because of config.cart_watch, and the slot is empty; comes on
+	                       * once a cartridge is in */
 } gbp_state_t;
 gbp_state_t gbp_get_state(void);
 

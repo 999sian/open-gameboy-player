@@ -16,22 +16,34 @@
 #include "gbp/gbp.h"
 
 typedef struct {
-	gbp_state_t state;    /* read it with gbp_power_state() */
-	bool supply;          /* the power is on */
-	uint64_t off_until;   /* set by each cut; gbp_power_start() keeps it */
-	bool cart;            /* the cartridge bit, as last read */
-	uint64_t steady_at;   /* a change of it counts from then on */
-	uint64_t settled_at;  /* a cartridge just put in may have power from then on */
-	bool known, had_cart; /* what the slot held, once steady after this power-on */
-	uint32_t cart_cuts;
-	uint64_t quick_until; /* a cartridge change before then makes a quick cut */
-	unsigned quick_cuts;  /* in a row */
+	gbp_state_t state;     /* read it with gbp_power_state() */
+	bool supply;           /* the power is on */
+	uint64_t off_until;    /* set by each cut; gbp_power_start() keeps it */
+
+	bool cart;             /* the cartridge bit, as last read; clear at power-on, until read again */
+	uint64_t changed_at;   /* its last change */
+	uint64_t settled_at;   /* a cartridge just put in may have power from then on */
+	bool dropped;          /* the bit went away while the GBA was on, and isn't back yet */
+
+	bool watch;            /* the cartridge watch is switched on */
+	bool had_cart;         /* what the slot holds, as far as it knows */
+	bool started;          /* a change of that cuts the power */
+	uint64_t start_by;     /* if it hasn't started by then, it gives up */
+	bool before;           /* the bit before this power-on, */
+	bool compare;          /* if there is one: not if it was switched on during play */
+	uint64_t undone_until; /* after its cut: if the bit goes back before then, no hand did that */
+
+	/* See gbp_stats_t. */
+	uint32_t cart_cuts, cart_drops, cart_drop_us;
+	bool cart_unsteady;
 } gbp_power_t;
 
-/* The driver starts: the program wants the power on. */
+/* The driver starts: the program wants the power on. The watch is off. */
 void gbp_power_start(gbp_power_t *p, uint64_t now_us);
 /* The program wants the power on or off. */
 void gbp_power_request(gbp_power_t *p, uint64_t now_us, bool on);
+/* The program wants the cartridge watched, or not. */
+void gbp_power_watch(gbp_power_t *p, uint64_t now_us, bool on);
 /* In every pass, with the cartridge bit. Returns whether the power should be
  * on now. */
 bool gbp_power_step(gbp_power_t *p, uint64_t now_us, bool cart);
